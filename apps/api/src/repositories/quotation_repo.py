@@ -34,12 +34,15 @@ class QuoteItem:
     spec_notes: str | None = None
     unit: str | None = None
     sort: int = 0
+    # Dining-table combo link (0056): both set or both None; see services/bundles.py.
+    bundle_id: UUID | None = None
+    bundle_role: str | None = None
 
 
 _ITEM_COLUMNS = (
     "quotation_id", "product_id", "description", "dimensions", "material", "fabric",
     "polish", "customization", "spec_notes", "qty", "unit", "unit_price", "hsn",
-    "gst_rate", "line_total", "sort",
+    "gst_rate", "line_total", "sort", "bundle_id", "bundle_role",
 )
 
 
@@ -62,6 +65,8 @@ def _item_params(quotation_id: UUID, items: list[QuoteItem]) -> list[dict]:
             "hsn": it.hsn,
             "gst_rate": it.gst_rate,
             "line_total": it.line_total,
+            "bundle_id": str(it.bundle_id) if it.bundle_id else None,
+            "bundle_role": it.bundle_role,
             # `sort` is 0-based, so a falsy 0 must NOT fall back to the index — they
             # happen to agree for the first line, which is why the old `it.sort if
             # it.sort else i` looked correct. Position is the real intent.
@@ -318,6 +323,7 @@ async def clone_for_revision(
             product_id=it["product_id"], dimensions=it["dimensions"], material=it["material"],
             fabric=it["fabric"], polish=it["polish"], customization=it["customization"],
             unit=it["unit"], sort=it["sort"],
+            bundle_id=it["bundle_id"], bundle_role=it["bundle_role"],
         )
         for it in source["items"]
     ]
@@ -436,7 +442,8 @@ async def get_public_summary(session: AsyncSession, token: UUID) -> dict | None:
     items = await session.execute(
         text(
             "SELECT id, product_id, description, dimensions, material, fabric, polish,"
-            "       customization, qty, unit, unit_price, hsn, gst_rate, line_total"
+            "       customization, qty, unit, unit_price, hsn, gst_rate, line_total,"
+            "       bundle_id, bundle_role"
             " FROM quotation_items WHERE quotation_id = :id ORDER BY sort, id"
         ),
         {"id": str(row["id"])},

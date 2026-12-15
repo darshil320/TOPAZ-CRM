@@ -7,6 +7,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
+from . import bundles
 from .num_words import amount_in_words
 
 _TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
@@ -54,34 +55,61 @@ def _fmt_date(value) -> str:
     return str(value)
 
 
+_SPEC_KEYS = ("dimensions", "material", "fabric", "polish", "customization")
+
+
+def _line_view(it: dict) -> dict:
+    """Display values shared by a plain line and a combo part."""
+    return {
+        "description": it["description"],
+        "specs": " · ".join(str(it[k]) for k in _SPEC_KEYS if it.get(k)),
+        "hsn": it["hsn"],
+        "qty": it["qty"],
+        "unit": it.get("unit") or "",
+        "gst_rate": it["gst_rate"],
+        "unit_price": _inr(it["unit_price"]),
+        "line_total": _inr(it["line_total"]),
+        # Already-inlined data URI, or None. STILL PURE: the caller does the I/O
+        # (tasks/pdf.py resolves the key and inlines the bytes), exactly as the job
+        # card does — Playwright fetching a private-bucket URL mid-render is how
+        # this renderer broke once before (STATE.md 2026-07-26, commit 0a43348).
+        "photo": it.get("photo_data_uri"),
+    }
+
+
+def _document_rows(items: list[dict]) -> list[dict]:
+    """Numbered table rows. A dining-table combo (two linked lines, 0056) is ONE row
+    group — serial number, each part's individual price, then the combined total."""
+    rows: list[dict] = []
+    for sr, group in enumerate(bundles.group_rows(items), start=1):
+        if group["kind"] == "single":
+            rows.append({"kind": "single", "sr": sr, **_line_view(group["item"])})
+            continue
+        rows.append({
+            "kind": "bundle", "sr": sr, "title": bundles.BUNDLE_TITLE,
+            "qty": group["qty"], "unit": group["base"].get("unit") or "",
+            "components": [
+                {"label": bundles.ROLE_LABEL[role], **_line_view(group[part])}
+                for role, part in ((bundles.BASE, "base"), (bundles.TOP, "top"))
+            ],
+            "set_price": _inr(group["set_price"]),
+            "combined_total": _inr(group["combined_total"]),
+        })
+    return rows
+
+
+def _row_photos(row: dict) -> list:
+    parts = row["components"] if row["kind"] == "bundle" else [row]
+    return [p["photo"] for p in parts if p["photo"]]
+
+
 def build_quote_context(quote: dict, customer: dict, seller: dict | None = None) -> dict:
     """Pure: assemble every display value the template needs from a quote dict
     (quotation_repo.get_quotation shape) + customer dict."""
     home_state = "GJ"
     intra = quote.get("place_of_supply") == home_state
 
-    items = [
-        {
-            "sr": i + 1,
-            "description": it["description"],
-            "specs": " · ".join(
-                str(it[k]) for k in ("dimensions", "material", "fabric", "polish", "customization")
-                if it.get(k)
-            ),
-            "hsn": it["hsn"],
-            "qty": it["qty"],
-            "unit": it.get("unit") or "",
-            "gst_rate": it["gst_rate"],
-            "unit_price": _inr(it["unit_price"]),
-            "line_total": _inr(it["line_total"]),
-            # Already-inlined data URI, or None. STILL PURE: the caller does the I/O
-            # (tasks/pdf.py resolves the key and inlines the bytes), exactly as the job
-            # card does — Playwright fetching a private-bucket URL mid-render is how
-            # this renderer broke once before (STATE.md 2026-07-26, commit 0a43348).
-            "photo": it.get("photo_data_uri"),
-        }
-        for i, it in enumerate(quote.get("items", []))
-    ]
+    items = _document_rows(quote.get("items", []))
 
     return {
         "seller": {**SELLER_DEFAULTS, **(seller or {})},
@@ -100,7 +128,7 @@ def build_quote_context(quote: dict, customer: dict, seller: dict | None = None)
         # Drives whether the Photo column is rendered at all. A quotation for which
         # nothing has been photographed should look like it always did, not grow an
         # empty column — the customer reads that as a document with missing pieces.
-        "has_photos": any(it["photo"] for it in items),
+        "has_photos": any(_row_photos(it) for it in items),
         "subtotal": _inr(quote["subtotal"]),
         "discount_amount": _inr(quote["discount_amount"]),
         "has_discount": Decimal(str(quote.get("discount_amount") or 0)) > 0,

@@ -43,6 +43,12 @@
   footer { margin-top: 28px; display: flex; justify-content: space-between; align-items: flex-end; }
   .sign { text-align: center; font-size: 11px; color: #64748b; }
   .sign .line { width: 160px; border-top: 1px solid #94a3b8; margin: 32px auto 4px; }
+  /* A dining table: its parts and combined total stay together across a page break. */
+  tbody.combo { page-break-inside: avoid; }
+  tr.combo-head td { background: #f8fafc; border-bottom: none; padding-top: 10px; }
+  tr.combo-part td { border-bottom: 1px dashed #e2e8f0; }
+  .part-label { font-weight: 600; color: #475569; }
+  tr.combo-total td { font-weight: 700; border-bottom: 2px solid #e2e8f0; }
   .status-chip { display: inline-block; font-size: 10px; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; color: #64748b; text-transform: capitalize; }
 </style>
 </head>
@@ -90,8 +96,45 @@
         <th class="num">Amount</th>
       </tr>
     </thead>
+    {% for it in items %}
+    {% if it.kind == "bundle" %}
+    {# One dining table = one row group: base price, top price, combined total. #}
+    <tbody class="combo">
+      <tr class="combo-head">
+        <td>{{ it.sr }}</td>
+        {% if has_photos %}<td></td>{% endif %}
+        <td colspan="6"><strong>{{ it.title }}</strong>
+          <span class="specs"> · {{ it.qty }}{% if it.unit %} {{ it.unit }}{% endif %} · base + top</span></td>
+      </tr>
+      {% for part in it.components %}
+      <tr class="combo-part">
+        <td></td>
+        {% if has_photos %}
+        <td class="photo-cell">
+          {% if part.photo %}<img src="{{ part.photo }}" alt="" />{% else %}<div class="no-photo">No photo</div>{% endif %}
+        </td>
+        {% endif %}
+        <td>
+          <span class="part-label">{{ part.label }}</span> — {{ part.description }}
+          {% if part.specs %}<div class="specs">{{ part.specs }}</div>{% endif %}
+        </td>
+        <td>{{ part.hsn }}</td>
+        <td class="num">{{ part.qty }}</td>
+        <td class="num">{{ part.unit_price }}</td>
+        <td class="num">{{ part.gst_rate }}</td>
+        <td class="num">{{ part.line_total }}</td>
+      </tr>
+      {% endfor %}
+      <tr class="combo-total">
+        <td></td>
+        {% if has_photos %}<td></td>{% endif %}
+        <td colspan="4">Combined Total — Final Price <span class="specs">(before GST · ₹{{ it.set_price }} per set)</span></td>
+        <td></td>
+        <td class="num">{{ it.combined_total }}</td>
+      </tr>
+    </tbody>
+    {% else %}
     <tbody>
-      {% for it in items %}
       <tr>
         <td>{{ it.sr }}</td>
         {% if has_photos %}
@@ -113,8 +156,9 @@
         <td class="num">{{ it.gst_rate }}</td>
         <td class="num">{{ it.line_total }}</td>
       </tr>
-      {% endfor %}
     </tbody>
+    {% endif %}
+    {% endfor %}
   </table>
 
   <table class="totals">

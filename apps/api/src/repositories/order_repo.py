@@ -32,12 +32,15 @@ class OrderItem:
     customization: str | None = None
     unit: str | None = None
     sort: int = 0
+    # Dining-table combo link (0056), copied from the quotation line.
+    bundle_id: UUID | None = None
+    bundle_role: str | None = None
 
 
 _ITEM_COLUMNS = (
     "order_id", "product_id", "description", "dimensions", "material", "fabric",
     "polish", "customization", "qty", "unit", "unit_price", "hsn", "gst_rate",
-    "line_total", "sort",
+    "line_total", "sort", "bundle_id", "bundle_role",
 )
 
 
@@ -59,6 +62,8 @@ async def _insert_items(session: AsyncSession, order_id: UUID, items: list[Order
             "customization": it.customization, "qty": it.qty, "unit": it.unit,
             "unit_price": it.unit_price, "hsn": it.hsn, "gst_rate": it.gst_rate,
             "line_total": it.line_total, "sort": it.sort if it.sort else i,
+            "bundle_id": str(it.bundle_id) if it.bundle_id else None,
+            "bundle_role": it.bundle_role,
         }
         for i, it in enumerate(items)
     ]
@@ -175,6 +180,7 @@ async def create_from_quote(
             product_id=it["product_id"], dimensions=it["dimensions"], material=it["material"],
             fabric=it["fabric"], polish=it["polish"], customization=it["customization"],
             unit=it["unit"], sort=it["sort"],
+            bundle_id=it["bundle_id"], bundle_role=it["bundle_role"],
         )
         for it in src_items.mappings().all()
     ]

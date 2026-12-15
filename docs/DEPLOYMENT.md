@@ -301,6 +301,45 @@ to `public/zxing/` on `postinstall` and before `next build` (gitignored, cached
 `immutable` via `next.config.ts`). If `/zxing/zxing_reader-<version>.wasm` 404s in
 production, the build skipped that script.
 
+### Dining table components (`0056`) — migration, then API, then dashboard
+
+Dining bases and tops are `products` rows with a `kind` + mandatory `sku`; a combo is two
+linked quote/order lines (`bundle_id`/`bundle_role`) — no combination table. Stock changes
+also write an append-only ledger (`stock_movements`); `product_stock_totals` and the
+`product_prices` view (new columns `kind, sku, dimensions, material, finish`) feed the
+lists and the quote builder. Everything is additive and backward compatible.
+
+1. **Push `0056_dining_components.sql`** first — the dashboard selects `products.kind/sku`
+   and the API writes `stock_movements`; both fail against the old schema. Backfills one
+   `initial` ledger row per non-zero stock row. Idempotent (re-run safely; proven by
+   `test_the_migration_can_be_applied_twice`). It takes brief ACCESS EXCLUSIVE locks on
+   `products`/`quotation_items`/`order_items` and starts with `set lock_timeout = '3s'`: if
+   it times out (a quote save in flight), just run it again — off-hours is better.
+2. **Deploy the API** (`git pull && systemctl reload topaz`, then `smoke.sh`). Old dashboard
+   builds keep working: `kind` defaults to `standard`, `sku` is optional for standard products.
+3. **Deploy the dashboard** (push to `main`).
+4. **`0054` (still pending) now also grants `kind, sku`** to `authenticated`, so it requires
+   0056 and must be promoted as **`0057_…`** (see its header + the pending README). Its test
+   (`test_0054_every_non_price_column_stays_readable`) fails if a products column is ever
+   missing from that grant. Promote it only per its own gate.
+
+Guarantees worth knowing: a part cannot change type while a combo line uses it
+(`products_guard_kind`, also checked in the API); the ledger is append-only
+(`stock_movements_append_only` trigger), keeps history when a product is deactivated
+(`on delete restrict` — products with history cannot be hard-deleted) and snapshots the
+actor's name so history survives a staff removal; a PUT that omits `kind`/`sku` (old tab)
+keeps the part's current values.
+
+Config: `DINING_LOW_STOCK_THRESHOLD` (API, default 2) — a dining part's stock status follows
+its total quantity (`made_to_order` is never overridden). Mirror: `LOW_STOCK_THRESHOLD`
+in `apps/dashboard/src/lib/products/types.ts` (colour cues only).
+Tests: `test_bundles.py`, `test_stock_ledger.py`, `test_products_route.py`,
+`test_quotations_bundles_route.py`, `test_quote_html_bundles.py`, `test_dining_0056_empirical.py`.
+
+**Not in 0056 (deliberate — see CLAUDE.md "Known gaps"):** selling a combo does NOT yet
+deduct stock; there is no standalone invoice PDF (the quotation PDF and the order page's
+items card show the base / top / combined breakdown).
+
 ---
 
 ## TRACK A — Railway env vars: replace every placeholder (YOU · ~30 min)

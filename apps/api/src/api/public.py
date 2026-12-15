@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from ..config import get_settings
 from ..database import get_api_session
 from ..repositories import job_card_repo, quotation_repo as repo
-from ..services import storage
+from ..services import bundles, storage
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/public")
@@ -74,6 +74,9 @@ async def public_quote(token: UUID) -> dict:
             # block approve/reject. Every item just gets photo_url=None.
             logger.warning("Could not sign quote photo URLs for token %s: %s", token, exc)
 
+    # Lines of one dining table share a group key so the page can fold them together;
+    # the real ids stay in the database.
+    summary["items"] = bundles.anonymize_bundle_ids(summary["items"])
     for it in summary["items"]:
         it["photo_url"] = signed.get(it.get("photo_key"))
         it.pop("photo_key", None)

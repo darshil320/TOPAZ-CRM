@@ -103,6 +103,12 @@ class Settings(BaseSettings):
     # Lifetime of the signed link to a rendered sticker PDF (it is opened immediately).
     PRODUCT_QR_PDF_URL_TTL_S: int = 600
 
+    # Dining base/top parts: at or below this many pieces (across all locations) the
+    # status reads "low stock". Their quantity is the source of truth for the status
+    # (services/stock_ledger.derive_stock_status). The dashboard mirrors the value as
+    # LOW_STOCK_THRESHOLD in lib/products/types.ts for its own colour cues.
+    DINING_LOW_STOCK_THRESHOLD: int = 2
+
     # Extra browser origins allowed to read API responses, comma-separated.
     # DASHBOARD_URL is always allowed; this is for preview deployments and the
     # custom domain, e.g. "https://topaz-crm.vercel.app,https://www.topaz.dmcdigital.in".

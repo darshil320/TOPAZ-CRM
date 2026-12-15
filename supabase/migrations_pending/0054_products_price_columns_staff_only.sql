@@ -1,5 +1,10 @@
 -- Topaz CRM — 0054 · price/GST/HSN columns readable only through product_prices
 --
+-- REQUIRES 0056 (it grants products.kind / products.sku, which 0056 creates). Promote it
+-- under a number that sorts AFTER 0056 — e.g. `git mv` to 0057_products_price_columns_
+-- staff_only.sql — or `supabase db push` / `db reset` / pgtest apply it before the columns
+-- exist and fail on the grant.
+--
 -- GATE: do NOT promote until the dashboard build that reads prices from the
 -- `product_prices` view (0053) is LIVE. Before that build, the quote builder and the
 -- admin catalog select products.base_price directly and would fail with
@@ -24,5 +29,6 @@
 revoke select on products from authenticated;
 grant select (
     id, name, category, unit, active, created_at, updated_at, primary_media_id,
-    description, sizes, dimensions, material, finish, stock_status, qr_code
+    description, sizes, dimensions, material, finish, stock_status, qr_code,
+    kind, sku                                   -- 0056: dining components
 ) on products to authenticated;

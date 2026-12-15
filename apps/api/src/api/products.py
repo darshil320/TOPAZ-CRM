@@ -13,17 +13,19 @@ Deactivation stays on the existing dashboard action (NO_REMOVAL applies there).
 """
 
 import logging
+import re
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy.exc import IntegrityError
 
 from ..config import get_settings
 from ..database import get_api_session
 from ..repositories import audit_repo, product_repo
-from ..services import product_codes, qr_stickers, roles, storage
+from ..services import product_codes, qr_stickers, roles, stock_ledger, storage
 from . import authz
 from .deps import get_caller_uid, require_dashboard_key
 
@@ -31,6 +33,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/products", dependencies=[Depends(require_dashboard_key)])
 
 StockStatus = Literal["in_stock", "low_stock", "out_of_stock", "made_to_order"]
+ProductKind = Literal["standard", "dining_base", "dining_top"]
+
+# Mirrors products_sku_format (0056): printable, no spaces, no quoting hazards.
+_SKU_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,39}$")
+_SKU_INDEX = "products_sku_key"
 
 
 class StockLine(BaseModel):
@@ -43,6 +50,10 @@ class ProductSave(BaseModel):
     mobile form always sends every field, so "omitted" vs "cleared" never arises."""
 
     name: str = Field(min_length=1, max_length=200)
+    # "standard" is everything sold as one piece; the two dining kinds are the halves of
+    # a dining table, each with its own SKU, price and stock (0056).
+    kind: ProductKind = "standard"
+    sku: str | None = Field(default=None, max_length=40)
     category: str | None = Field(default=None, max_length=80)
     description: str | None = Field(default=None, max_length=4000)
     sizes: str | None = Field(default=None, max_length=300)
@@ -59,15 +70,34 @@ class ProductSave(BaseModel):
     # refused (409) if any of them moved since — two people counting the Godown at
     # once must not silently overwrite each other.
     stock_loaded: list[StockLine] | None = Field(default=None, max_length=50)
+    # Why the count changed ("recount", "received from workshop") — stored on the
+    # stock-ledger rows this save writes.
+    stock_note: str | None = Field(default=None, max_length=200)
 
     @field_validator("name", "category", "description", "sizes", "dimensions",
-                     "material", "finish", "hsn", "unit", mode="before")
+                     "material", "finish", "hsn", "unit", "sku", "stock_note", mode="before")
     @classmethod
     def _strip(cls, v):
         if isinstance(v, str):
             v = v.strip()
             return v or None
         return v
+
+    @field_validator("sku")
+    @classmethod
+    def _sku_format(cls, v):
+        if v is None:
+            return v
+        if not _SKU_PATTERN.match(v):
+            raise ValueError("Product code may use letters, digits and . _ / - only (no spaces),"
+                             " up to 40 characters")
+        return v.upper()
+
+    @model_validator(mode="after")
+    def _component_needs_sku(self):
+        if self.kind != "standard" and self.sku is None:
+            raise ValueError("A dining base or top needs a product code (SKU)")
+        return self
 
     @model_validator(mode="after")
     def _one_line_per_location(self):
@@ -83,6 +113,17 @@ class ProductSave(BaseModel):
 
     def product_fields(self) -> dict:
         return self.model_dump(include=set(product_repo.EDITABLE_COLUMNS))
+
+    def fields_for_write(self, before: dict[str, int]) -> dict:
+        """The columns to write. For a dining part the status follows the quantity
+        (stock_ledger.derive_stock_status) instead of trusting the dropdown."""
+        fields = self.product_fields()
+        if self.kind == "standard":
+            return fields
+        total = stock_ledger.total_after(before, self.quantities())
+        threshold = get_settings().DINING_LOW_STOCK_THRESHOLD
+        return {**fields, "stock_status": stock_ledger.derive_stock_status(
+            total, self.stock_status, low_threshold=threshold)}
 
     def quantities(self) -> dict[str, int]:
         return {str(line.location_id): line.quantity for line in self.stock}
@@ -109,6 +150,46 @@ async def _check_locations(session, body: ProductSave) -> None:
                                    " — refresh the page and try again")
 
 
+async def _check_sku(session, body: ProductSave, *, exclude_id: UUID | None = None) -> None:
+    """Refuse a SKU another product already holds, naming it — before any write."""
+    if body.sku is None:
+        return
+    holder = await product_repo.sku_owner(session, body.sku, exclude_id=exclude_id)
+    if holder is not None:
+        raise _sku_conflict(body.sku, holder)
+
+
+def _sku_conflict(sku: str, holder: str | None = None) -> HTTPException:
+    who = f" (used by \"{holder}\")" if holder else ""
+    return HTTPException(status_code=status.HTTP_409_CONFLICT,
+                         detail=f"Product code {sku} is already in use{who} — choose another")
+
+
+def _is_sku_violation(exc: IntegrityError) -> bool:
+    return _SKU_INDEX in str(exc.orig)
+
+
+def _carry_identity(body: ProductSave, existing: dict) -> ProductSave:
+    """A full-replace PUT whose `kind`/`sku` were never sent (an old browser tab or a
+    cached mobile form from before 0056) must not read as "standard, no SKU" — that
+    would quietly drop a dining part out of the picker and break every draft quote that
+    uses it. Absent means unchanged; an explicit value always wins."""
+    sent = body.model_fields_set
+    carried = {k: existing[k] for k in ("kind", "sku") if k not in sent}
+    return body.model_copy(update=carried) if carried else body
+
+
+async def _check_kind_change(session, body: ProductSave, existing: dict, product_id: UUID) -> None:
+    if body.kind == existing["kind"]:
+        return
+    if await product_repo.bundle_line_count(session, product_id) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This product is used in dining-table quotations or orders — its type cannot be"
+                   " changed. Deactivate it and add a new part instead.",
+        )
+
+
 def _qr_url(code: str) -> str:
     settings = get_settings()
     base = product_codes.qr_base_url(settings.PRODUCT_QR_BASE_URL, settings.DASHBOARD_URL)
@@ -120,14 +201,25 @@ async def create_product(body: ProductSave, uid: str = Depends(get_caller_uid)) 
     async with get_api_session() as session:
         caller = await _manager(session, uid)
         await _check_locations(session, body)
-        created = await product_repo.create_product(session, body.product_fields())
+        await _check_sku(session, body)
+        fields = body.fields_for_write({})
+        try:
+            created = await product_repo.create_product(session, fields)
+        except IntegrityError as exc:  # lost a race for the SKU between check and insert
+            if _is_sku_violation(exc):
+                raise _sku_conflict(body.sku or "") from exc
+            raise
         await product_repo.upsert_stock(session, created["id"], body.quantities(),
                                         actor_id=caller.salesperson_id)
+        await product_repo.record_movements(
+            session, created["id"],
+            stock_ledger.movement_rows({}, body.quantities(), reason="initial", note=body.stock_note),
+            actor_id=caller.salesperson_id,
+        )
         await audit_repo.record(
             session, entity="product", entity_id=created["id"], action="product_created",
             actor=caller.salesperson_id,
-            payload={**body.product_fields(),
-                     "stock": product_repo.stock_changes({}, body.quantities())},
+            payload={**fields, "stock": product_repo.stock_changes({}, body.quantities())},
         )
         await session.commit()
     code = created["qr_code"]
@@ -143,7 +235,10 @@ async def update_product(
         existing = await product_repo.get_product(session, product_id)
         if existing is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+        body = _carry_identity(body, existing)
         await _check_locations(session, body)
+        await _check_sku(session, body, exclude_id=product_id)
+        await _check_kind_change(session, body, existing, product_id)
         await product_repo.lock_product(session, product_id)
         before = await product_repo.get_stock(session, product_id)
         loaded = body.loaded_quantities()
@@ -153,10 +248,22 @@ async def update_product(
                 detail="Someone changed this product's stock after you opened the form —"
                        " reload the page and enter your change again",
             )
-        await product_repo.update_product(session, product_id, body.product_fields())
+        fields = body.fields_for_write(before)
+        try:
+            await product_repo.update_product(session, product_id, fields)
+        except IntegrityError as exc:
+            if _is_sku_violation(exc):
+                raise _sku_conflict(body.sku or "") from exc
+            raise
         await product_repo.upsert_stock(session, product_id, body.quantities(),
                                         actor_id=caller.salesperson_id)
-        changed_fields = {k: v for k, v in body.product_fields().items() if existing.get(k) != v}
+        await product_repo.record_movements(
+            session, product_id,
+            stock_ledger.movement_rows(before, body.quantities(), reason="adjustment",
+                                       note=body.stock_note),
+            actor_id=caller.salesperson_id,
+        )
+        changed_fields = {k: v for k, v in fields.items() if existing.get(k) != v}
         stock_moves = product_repo.stock_changes(before, body.quantities())
         if changed_fields or stock_moves:
             await audit_repo.record(

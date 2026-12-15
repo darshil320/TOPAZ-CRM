@@ -11,20 +11,25 @@ Send + public approval endpoints live in module 03.
 import logging
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ..config import get_settings
 from ..database import get_api_session
-from ..repositories import assignment_repo, quotation_repo as repo
-from ..services import gst, numbering, roles, storage
+from ..repositories import assignment_repo, product_repo, quotation_repo as repo
+from ..services import bundles, gst, numbering, roles, storage
 from . import authz
 from .deps import get_caller_uid, require_dashboard_key
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/quotations", dependencies=[Depends(require_dashboard_key)])
+
+# A showroom quote is 10-20 lines. The bound exists because _insert_items binds one
+# parameter per column per line and asyncpg caps a statement at 32,767 of them.
+MAX_QUOTE_LINES = 200
 
 
 # ─── request models ───────────────────────────────────────────────────────────
@@ -43,11 +48,20 @@ class QuoteItemIn(BaseModel):
     customization: str | None = None
     spec_notes: str | None = None
     unit: str | None = None
+    # Dining-table combo (0056): the base and top lines share bundle_id.
+    bundle_id: UUID | None = None
+    bundle_role: Literal["dining_base", "dining_top"] | None = None
+
+    @model_validator(mode="after")
+    def _both_or_neither(self):
+        if (self.bundle_id is None) != (self.bundle_role is None):
+            raise ValueError("A dining-table line must carry both its combo id and its role")
+        return self
 
 
 class QuoteCreate(BaseModel):
     customer_id: UUID
-    items: list[QuoteItemIn] = Field(min_length=1)
+    items: list[QuoteItemIn] = Field(min_length=1, max_length=MAX_QUOTE_LINES)
     discount: Decimal = Field(default=Decimal(0), ge=0)
     place_of_supply: str = "GJ"
     valid_until: date | None = None
@@ -59,7 +73,7 @@ class QuoteCreate(BaseModel):
 
 
 class QuoteUpdate(BaseModel):
-    items: list[QuoteItemIn] = Field(min_length=1)
+    items: list[QuoteItemIn] = Field(min_length=1, max_length=MAX_QUOTE_LINES)
     discount: Decimal = Field(default=Decimal(0), ge=0)
     place_of_supply: str = "GJ"
     valid_until: date | None = None
@@ -68,6 +82,28 @@ class QuoteUpdate(BaseModel):
 
 
 # ─── helpers ────────────────────────────────────────────────────────────────
+
+def _prepare_items(items: list[QuoteItemIn]) -> list[QuoteItemIn]:
+    """Structural combo rules + canonical order (base then top, adjacent). A readable
+    422 `detail` rather than a pydantic error list: the dashboard prints `detail`."""
+    try:
+        bundles.validate_structure(items)
+    except bundles.BundleError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return bundles.normalize_order(items)
+
+
+async def _check_bundle_kinds(session, items: list[QuoteItemIn]) -> None:
+    """The DB half of the combo rules: each part is the right KIND of product. Skipped
+    (no query) for a quote without combos."""
+    ids = [it.product_id for it in items if it.bundle_id is not None]
+    if not ids:
+        return
+    try:
+        bundles.validate_kinds(items, await product_repo.kinds_by_id(session, ids))
+    except bundles.BundleError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
 
 def _compute(items: list[QuoteItemIn], discount: Decimal, place_of_supply: str):
     """Server-side totals + per-line totals. Never trust client money."""
@@ -80,7 +116,7 @@ def _compute(items: list[QuoteItemIn], discount: Decimal, place_of_supply: str):
             gst_rate=it.gst_rate, line_total=gst.compute_line(it.qty, it.unit_price).line_total,
             product_id=it.product_id, dimensions=it.dimensions, material=it.material,
             fabric=it.fabric, polish=it.polish, customization=it.customization, spec_notes=it.spec_notes,
-            unit=it.unit, sort=i,
+            unit=it.unit, sort=i, bundle_id=it.bundle_id, bundle_role=it.bundle_role,
         )
         for i, it in enumerate(items)
     ]
@@ -119,9 +155,11 @@ async def _quote_owner(session, caller: authz.Caller, requested: UUID | None) ->
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_quotation(req: QuoteCreate, caller_uid: str = Depends(get_caller_uid)) -> dict:
-    totals, items = _compute(req.items, req.discount, req.place_of_supply)
+    lines = _prepare_items(req.items)
+    totals, items = _compute(lines, req.discount, req.place_of_supply)
     async with get_api_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
+        await _check_bundle_kinds(session, lines)
         owner_id = await _quote_owner(session, caller, req.salesperson_id)
         await authz.assert_can_write_quote(session, caller, str(req.customer_id))
         on_behalf = str(owner_id) != caller.salesperson_id
@@ -177,9 +215,11 @@ async def _authorize(session, caller_uid: str, quotation_id: UUID) -> authz.Call
 @router.put("/{quotation_id}")
 async def update_quotation(quotation_id: UUID, req: QuoteUpdate,
                            caller_uid: str = Depends(get_caller_uid)) -> dict:
-    totals, items = _compute(req.items, req.discount, req.place_of_supply)
+    lines = _prepare_items(req.items)
+    totals, items = _compute(lines, req.discount, req.place_of_supply)
     async with get_api_session() as session:
         await _authorize(session, caller_uid, quotation_id)
+        await _check_bundle_kinds(session, lines)
         ok = await repo.update_draft(
             session, quotation_id, totals=totals, items=items,
             place_of_supply=req.place_of_supply, valid_until=req.valid_until,

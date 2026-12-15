@@ -24,7 +24,7 @@ PUBLIC_COLUMNS: tuple[str, ...] = (
 # refuses to change it (0053).
 EDITABLE_COLUMNS: tuple[str, ...] = (
     "name", "category", "description", "sizes", "dimensions", "material", "finish",
-    "hsn", "gst_rate", "base_price", "unit", "stock_status",
+    "hsn", "gst_rate", "base_price", "unit", "stock_status", "kind", "sku",
 )
 
 # No photos: the client decided customers see text details only (2026-11-19), so the
@@ -74,6 +74,21 @@ async def update_product(session: AsyncSession, product_id: UUID, fields: dict) 
     )
 
 
+async def sku_owner(
+    session: AsyncSession, sku: str, *, exclude_id: UUID | None = None
+) -> str | None:
+    """Name of the product that already holds `sku` (case-insensitive), or None. The
+    unique index is the real guard; this exists so the operator is told WHICH product
+    has the code instead of a bare constraint error."""
+    result = await session.execute(
+        text("SELECT name FROM products WHERE lower(sku) = lower(:sku)"
+             " AND (cast(:exclude as uuid) IS NULL OR id <> cast(:exclude as uuid)) LIMIT 1"),
+        {"sku": sku, "exclude": str(exclude_id) if exclude_id else None},
+    )
+    row = result.first()
+    return None if row is None else row[0]
+
+
 async def lock_product(session: AsyncSession, product_id: UUID) -> None:
     """Row-lock the product for the rest of the transaction, so two saves of the same
     product serialise and the stale-stock check below cannot race."""
@@ -121,6 +136,60 @@ async def upsert_stock(
             "quantities": [quantities[k] for k in location_ids],
         },
     )
+
+
+async def record_movements(
+    session: AsyncSession, product_id: UUID, rows: list[dict], *, actor_id: str
+) -> None:
+    """Append stock-ledger rows (services/stock_ledger.movement_rows) in ONE statement.
+    The ledger is append-only: there is no update or delete path anywhere."""
+    if not rows:
+        return
+    await session.execute(
+        text(
+            "INSERT INTO stock_movements"
+            " (product_id, location_id, delta, quantity_after, reason, note, created_by, actor_name)"
+            " SELECT :pid, m.location_id, m.delta, m.quantity_after, m.reason, m.note,"
+            "        cast(:actor as uuid),"
+            "        (SELECT sp.name FROM salespersons sp WHERE sp.id = cast(:actor as uuid))"
+            " FROM unnest(cast(:locs as uuid[]), cast(:deltas as int[]), cast(:afters as int[]),"
+            "             cast(:reasons as text[]), cast(:notes as text[]))"
+            "   AS m(location_id, delta, quantity_after, reason, note)"
+        ),
+        {
+            "pid": str(product_id),
+            "actor": actor_id,
+            "locs": [r["location_id"] for r in rows],
+            "deltas": [r["delta"] for r in rows],
+            "afters": [r["quantity_after"] for r in rows],
+            "reasons": [r["reason"] for r in rows],
+            "notes": [r["note"] for r in rows],
+        },
+    )
+
+
+async def bundle_line_count(session: AsyncSession, product_id: UUID) -> int:
+    """How many quotation/order lines use this product as part of a dining combo. While
+    it is non-zero the product's kind is frozen (products_guard_kind, 0056)."""
+    result = await session.execute(
+        text("SELECT (SELECT count(*) FROM quotation_items"
+             "         WHERE product_id = :id AND bundle_id IS NOT NULL)"
+             "     + (SELECT count(*) FROM order_items"
+             "         WHERE product_id = :id AND bundle_id IS NOT NULL)"),
+        {"id": str(product_id)},
+    )
+    return int(result.scalar_one())
+
+
+async def kinds_by_id(session: AsyncSession, product_ids: list[UUID]) -> dict[UUID, str]:
+    """{product_id: kind} for the given ids; unknown ids are simply absent."""
+    if not product_ids:
+        return {}
+    result = await session.execute(
+        text("SELECT id, kind FROM products WHERE id = ANY(cast(:ids as uuid[]))"),
+        {"ids": [str(i) for i in product_ids]},
+    )
+    return {UUID(str(r[0])): r[1] for r in result.all()}
 
 
 async def sticker_rows(session: AsyncSession, product_ids: list[UUID]) -> list[dict]:
