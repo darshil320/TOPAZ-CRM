@@ -1,4 +1,6 @@
 /** Shared types for the quotations UI (Module 02). */
+import type { BundleRole } from "@/lib/bundles";
+import type { ProductKind } from "@/lib/products/types";
 
 export interface CustomerOption {
   id: string;
@@ -13,6 +15,12 @@ export interface ProductOption {
   gst_rate: number;
   base_price: number | null;
   unit: string | null;
+  /** 'dining_base' / 'dining_top' parts feed the combo card; 'standard' the plain picker (0056). */
+  kind: ProductKind;
+  sku: string | null;
+  dimensions: string | null;
+  material: string | null;
+  finish: string | null;
 }
 
 /**
@@ -36,6 +44,9 @@ export interface LineDraft {
   polish: string;
   customization: string;
   spec_notes: string;
+  /** Both set ⇒ this line is one half of a dining table (lib/bundles.ts). */
+  bundle_id: string | null;
+  bundle_role: BundleRole | null;
 }
 
 /** An item as sent to the server action (snake_case, matches QuoteItemIn). */
@@ -53,6 +64,8 @@ export interface QuoteItemPayload {
   polish: string | null;
   customization: string | null;
   spec_notes: string | null;
+  bundle_id: string | null;
+  bundle_role: BundleRole | null;
 }
 
 /** Full payload the builder submits to createQuote / updateQuote. */

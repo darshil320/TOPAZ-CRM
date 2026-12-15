@@ -1,12 +1,14 @@
 /** Form state for ProductForm — blank for create, prefilled for edit. Pure. */
-import { isStockStatus, type ProductInput, type StaffProduct, type StockLocation } from "./types";
+import { isProductKind, isStockStatus, type ProductInput, type ProductKind, type StaffProduct, type StockLocation } from "./types";
 
 const DEFAULT_HSN = "9403";
 const DEFAULT_GST = "18";
 const DEFAULT_UNIT = "nos";
 
-export function blankProductInput(locations: StockLocation[]): ProductInput {
+export function blankProductInput(locations: StockLocation[], kind: ProductKind = "standard"): ProductInput {
   return {
+    kind,
+    sku: "",
     name: "",
     category: "",
     description: "",
@@ -20,12 +22,21 @@ export function blankProductInput(locations: StockLocation[]): ProductInput {
     unit: DEFAULT_UNIT,
     stock_status: "out_of_stock",
     stock: Object.fromEntries(locations.map((l) => [l.id, "0"])),
+    stock_note: "",
   };
+}
+
+/** `?kind=` from the URL — anything unknown means a standard product. */
+export function kindFromParam(raw: string | string[] | undefined): ProductKind {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return isProductKind(value) ? value : "standard";
 }
 
 export function productInputFrom(product: StaffProduct, locations: StockLocation[]): ProductInput {
   const byLocation = new Map((product.stock ?? []).map((s) => [s.location.id, s.quantity]));
   return {
+    kind: product.kind,
+    sku: product.sku ?? "",
     name: product.name,
     category: product.category ?? "",
     description: product.description ?? "",
@@ -39,5 +50,6 @@ export function productInputFrom(product: StaffProduct, locations: StockLocation
     unit: product.unit ?? DEFAULT_UNIT,
     stock_status: isStockStatus(product.stock_status) ? product.stock_status : "in_stock",
     stock: Object.fromEntries(locations.map((l) => [l.id, String(byLocation.get(l.id) ?? 0)])),
+    stock_note: "",
   };
 }

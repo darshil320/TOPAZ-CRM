@@ -9,7 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/types";
 import { NO_MATCH_FILTER, ilikePattern } from "@/lib/search";
 import { normalizeProductCode } from "@/lib/scan/productCode";
-import type { StockStatus } from "./types";
+import { isProductKind, type ProductKind, type StockStatus } from "./types";
 
 type Client = SupabaseClient<Database>;
 
@@ -21,6 +21,7 @@ export interface ProductListFilters {
   /** stock_locations.id — "has at least one piece here". */
   locationId: string | null;
   status: StockStatus | null;
+  kind: ProductKind | null;
   show: ActiveFilter;
   from: number;
   to: number;
@@ -29,6 +30,8 @@ export interface ProductListFilters {
 export interface ProductListRow {
   id: string;
   name: string;
+  kind: ProductKind;
+  sku: string | null;
   category: string | null;
   dimensions: string | null;
   stock_status: string;
@@ -37,14 +40,15 @@ export interface ProductListRow {
   primary_media_id: string | null;
 }
 
-const LIST_COLUMNS = "id, name, category, dimensions, stock_status, qr_code, active, primary_media_id";
+const LIST_COLUMNS = "id, name, kind, sku, category, dimensions, stock_status, qr_code, active, primary_media_id";
 
-/** `or(...)` over name / category / description / code for a search term. */
+/** `or(...)` over name / SKU / category / description / sticker code for a search term. */
 export function productSearchFilter(term: string): string {
   const pattern = ilikePattern(term);
   const code = normalizeProductCode(term);
   const parts = [
     pattern ? `name.ilike.${pattern}` : null,
+    pattern ? `sku.ilike.${pattern}` : null,
     pattern ? `category.ilike.${pattern}` : null,
     pattern ? `description.ilike.${pattern}` : null,
     code ? `qr_code.eq.${code}` : null,
@@ -67,6 +71,7 @@ export async function listProducts(
   if (f.term) query = query.or(productSearchFilter(f.term));
   if (f.category) query = query.eq("category", f.category);
   if (f.status) query = query.eq("stock_status", f.status);
+  if (f.kind) query = query.eq("kind", f.kind);
   if (f.show !== "all") query = query.eq("active", f.show === "active");
 
   const { data, count, error } = await query.order("name").range(f.from, f.to);
@@ -74,6 +79,8 @@ export async function listProducts(
   const rows = ((data ?? []) as unknown as ProductListRow[]).map((r) => ({
     id: r.id,
     name: r.name,
+    kind: isProductKind(r.kind) ? r.kind : "standard",
+    sku: r.sku,
     category: r.category,
     dimensions: r.dimensions,
     stock_status: r.stock_status,

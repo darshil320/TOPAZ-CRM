@@ -727,6 +727,9 @@ export type Database = {
           unit: string | null
           unit_price: number
           workshop_id: string | null
+          /** Links a dining base + top line into one table (0056). */
+          bundle_id: string | null
+          bundle_role: string | null
         }
         Insert: {
           blocked?: boolean
@@ -755,6 +758,8 @@ export type Database = {
           unit?: string | null
           unit_price: number
           workshop_id?: string | null
+          bundle_id?: string | null
+          bundle_role?: string | null
         }
         Update: {
           blocked?: boolean
@@ -783,6 +788,8 @@ export type Database = {
           unit?: string | null
           unit_price?: number
           workshop_id?: string | null
+          bundle_id?: string | null
+          bundle_role?: string | null
         }
         Relationships: [
           {
@@ -922,6 +929,9 @@ export type Database = {
           finish: string | null
           stock_status: string
           qr_code: string
+          /** 'standard' | 'dining_base' | 'dining_top' (0056). */
+          kind: string
+          sku: string | null
         }
         Insert: {
           active?: boolean
@@ -942,6 +952,8 @@ export type Database = {
           finish?: string | null
           stock_status?: string
           qr_code?: string
+          kind?: string
+          sku?: string | null
         }
         Update: {
           active?: boolean
@@ -961,6 +973,8 @@ export type Database = {
           material?: string | null
           finish?: string | null
           stock_status?: string
+          kind?: string
+          sku?: string | null
         }
         Relationships: [
           {
@@ -968,6 +982,71 @@ export type Database = {
             columns: ["primary_media_id"]
             isOneToOne: false
             referencedRelation: "media"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      /** Stock ledger (0056): one row per quantity change. Written by the API only. */
+      stock_movements: {
+        Row: {
+          id: string
+          seq: number
+          product_id: string
+          location_id: string
+          delta: number
+          quantity_after: number
+          reason: string
+          note: string | null
+          created_by: string | null
+          actor_name: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          seq?: never
+          actor_name?: string | null
+          product_id: string
+          location_id: string
+          delta: number
+          quantity_after: number
+          reason: string
+          note?: string | null
+          created_by?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          seq?: never
+          actor_name?: string | null
+          product_id?: string
+          location_id?: string
+          delta?: number
+          quantity_after?: number
+          reason?: string
+          note?: string | null
+          created_by?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_movements_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_movements_location_id_fkey"
+            columns: ["location_id"]
+            isOneToOne: false
+            referencedRelation: "stock_locations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_movements_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "salespersons"
             referencedColumns: ["id"]
           },
         ]
@@ -1173,6 +1252,8 @@ export type Database = {
           spec_notes: string | null
           unit: string | null
           unit_price: number
+          bundle_id: string | null
+          bundle_role: string | null
         }
         Insert: {
           customization?: string | null
@@ -1192,6 +1273,8 @@ export type Database = {
           spec_notes?: string | null
           unit?: string | null
           unit_price: number
+          bundle_id?: string | null
+          bundle_role?: string | null
         }
         Update: {
           customization?: string | null
@@ -1211,6 +1294,8 @@ export type Database = {
           spec_notes?: string | null
           unit?: string | null
           unit_price?: number
+          bundle_id?: string | null
+          bundle_role?: string | null
         }
         Relationships: [
           {
@@ -2024,6 +2109,19 @@ export type Database = {
           name: string
           unit: string | null
           active: boolean
+          kind: string
+          sku: string | null
+          dimensions: string | null
+          material: string | null
+          finish: string | null
+        }
+        Relationships: []
+      }
+      /** Sum of stock across locations, one row per product (0056). */
+      product_stock_totals: {
+        Row: {
+          product_id: string | null
+          total_quantity: number | null
         }
         Relationships: []
       }

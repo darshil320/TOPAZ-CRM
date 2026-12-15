@@ -9,6 +9,8 @@ import { statusChip } from "../status";
 import QuoteActions from "../QuoteActions";
 import JobCardActions from "@/components/JobCardActions";
 import LineItemPhotoCell from "@/components/LineItemPhotoCell";
+import BundleGroupRows from "@/components/bundles/BundleGroupRows";
+import { groupLines } from "@/lib/bundles";
 import { loadLinePhotos } from "@/lib/media/lineItemPhotos";
 import { Card } from "@/components/ui/Card";
 import SectionHeader from "@/components/ui/SectionHeader";
@@ -74,6 +76,36 @@ export default async function QuoteDetailPage({ params }: Props) {
   const parent = parentResult.data as { id: string; quote_no: string; revision_no: number } | null;
   const chip = statusChip(quote.status);
   const intra = quote.place_of_supply === HOME_STATE;
+
+  type ItemRow = NonNullable<typeof items>[number];
+  const renderRow = (it: ItemRow) => {
+    const specs = [it.dimensions, it.material, it.fabric, it.polish, it.customization].filter(Boolean);
+    return (
+      <tr key={it.id} className="hover:bg-sf2/40 transition-colors">
+        <td className="px-5 py-3 align-top">
+          <p className="font-semibold text-t1">{it.description}</p>
+          {specs.length > 0 && <p className="mt-0.5 text-caption text-t3">{specs.join(" · ")}</p>}
+          <LineItemPhotoCell
+            entityType="quotation_item"
+            entityId={it.id}
+            parentId={quote.id}
+            photo={linePhotos.get(it.id) ?? null}
+            description={it.description}
+          />
+        </td>
+        <td className="px-3 py-3 text-right align-top font-mono text-t2">
+          {it.qty}
+          {it.unit ? ` ${it.unit}` : ""}
+        </td>
+        <td className="px-3 py-3 text-right align-top font-mono text-t2">{formatINR(it.unit_price)}</td>
+        <td className="px-3 py-3 text-right align-top font-mono text-t3">{it.hsn}</td>
+        <td className="px-3 py-3 text-right align-top font-mono text-t3">{it.gst_rate}%</td>
+        <td className="px-5 py-3 text-right align-top font-semibold font-mono text-t1">
+          {formatINR(it.line_total)}
+        </td>
+      </tr>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -165,34 +197,13 @@ export default async function QuoteDetailPage({ params }: Props) {
               </tr>
             </thead>
             <tbody className="divide-y divide-ln2">
-              {(items ?? []).map((it) => {
-                const specs = [it.dimensions, it.material, it.fabric, it.polish, it.customization].filter(Boolean);
-                return (
-                  <tr key={it.id} className="hover:bg-sf2/40 transition-colors">
-                    <td className="px-5 py-3 align-top">
-                      <p className="font-semibold text-t1">{it.description}</p>
-                      {specs.length > 0 && <p className="mt-0.5 text-caption text-t3">{specs.join(" · ")}</p>}
-                      <LineItemPhotoCell
-                        entityType="quotation_item"
-                        entityId={it.id}
-                        parentId={quote.id}
-                        photo={linePhotos.get(it.id) ?? null}
-                        description={it.description}
-                      />
-                    </td>
-                    <td className="px-3 py-3 text-right align-top font-mono text-t2">
-                      {it.qty}
-                      {it.unit ? ` ${it.unit}` : ""}
-                    </td>
-                    <td className="px-3 py-3 text-right align-top font-mono text-t2">{formatINR(it.unit_price)}</td>
-                    <td className="px-3 py-3 text-right align-top font-mono text-t3">{it.hsn}</td>
-                    <td className="px-3 py-3 text-right align-top font-mono text-t3">{it.gst_rate}%</td>
-                    <td className="px-5 py-3 text-right align-top font-semibold font-mono text-t1">
-                      {formatINR(it.line_total)}
-                    </td>
-                  </tr>
-                );
-              })}
+              {groupLines(items ?? []).map((group) =>
+                group.kind === "bundle" ? (
+                  <BundleGroupRows key={group.bundleId} colSpan={6} base={group.base} top={group.top} renderRow={renderRow} />
+                ) : (
+                  renderRow(group.line)
+                ),
+              )}
             </tbody>
           </table>
         </div>

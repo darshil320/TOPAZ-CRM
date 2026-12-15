@@ -3,6 +3,38 @@
  * and client components.
  */
 import type { PillTone } from "@/components/ui/Pill";
+import type { BundleRole } from "@/lib/bundles";
+
+/** 'standard' = every ordinary product; the two dining parts are sold as a pair (0056). */
+export const PRODUCT_KINDS = ["standard", "dining_base", "dining_top"] as const;
+export type ProductKind = "standard" | BundleRole;
+
+export const PRODUCT_KIND_LABEL: Record<ProductKind, string> = {
+  standard: "Standard product",
+  dining_base: "Dining base",
+  dining_top: "Dining top",
+};
+
+export function isProductKind(value: unknown): value is ProductKind {
+  return typeof value === "string" && (PRODUCT_KINDS as readonly string[]).includes(value);
+}
+
+/** Components of a dining table — they require a SKU and appear in the dining workspace. */
+export const isDiningComponent = (kind: string | null | undefined): kind is BundleRole =>
+  kind === "dining_base" || kind === "dining_top";
+
+/**
+ * At or below this many pieces (in total) a dining part reads "Low". Mirror of the API's
+ * dining low-stock threshold — change both together.
+ */
+export const DINING_LOW_STOCK_THRESHOLD = 2;
+
+export type StockLevel = "out" | "low" | "ok";
+
+export function stockLevel(totalQuantity: number): StockLevel {
+  if (totalQuantity <= 0) return "out";
+  return totalQuantity <= DINING_LOW_STOCK_THRESHOLD ? "low" : "ok";
+}
 
 export const STOCK_STATUSES = ["in_stock", "low_stock", "out_of_stock", "made_to_order"] as const;
 export type StockStatus = (typeof STOCK_STATUSES)[number];
@@ -59,6 +91,8 @@ export interface ProductPhoto {
 export interface StaffProduct {
   id: string;
   code: string;
+  kind: ProductKind;
+  sku: string | null;
   name: string;
   category: string | null;
   description: string | null;
@@ -79,6 +113,9 @@ export interface StaffProduct {
 
 /** The editable record the form sends to the API (api/products.py ProductSave). */
 export interface ProductInput {
+  kind: ProductKind;
+  /** Product code; required (and upper-cased by the API) for dining parts. */
+  sku: string;
   name: string;
   category: string;
   description: string;
@@ -93,6 +130,8 @@ export interface ProductInput {
   stock_status: StockStatus;
   /** location_id → quantity as typed. */
   stock: Record<string, string>;
+  /** Why the count changed — recorded on the stock history rows of this save. */
+  stock_note: string;
 }
 
 export function totalQuantity(stock: StockAt[] | null): number {

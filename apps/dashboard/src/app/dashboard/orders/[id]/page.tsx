@@ -17,6 +17,8 @@ import ChallanButton from "../../deliveries/ChallanButton";
 import OrderProductionPhotos, { ProductionPhoto } from "./OrderProductionPhotos";
 import JobCardActions from "@/components/JobCardActions";
 import LineItemPhotoCell from "@/components/LineItemPhotoCell";
+import BundleGroupRows from "@/components/bundles/BundleGroupRows";
+import { groupLines } from "@/lib/bundles";
 import { loadLinePhotos } from "@/lib/media/lineItemPhotos";
 import RouteModal from "../../production/allocate/RouteModal";
 import { listWorkshops } from "@/lib/workshops";
@@ -209,6 +211,88 @@ export default async function OrderDetailPage({ params }: Props) {
     });
   }
 
+  type ItemRow = NonNullable<typeof items>[number];
+  const renderRow = (it: ItemRow) => {
+    const specs = [it.dimensions, it.material, it.fabric, it.polish, it.customization].filter(Boolean);
+    const workshop = one(it.workshops as { name: string; type: string } | null);
+    const stage = one(it.production_stage_defs as { label_en: string; label_gu: string } | null);
+
+    return (
+      <tr key={it.id} className="hover:bg-sf2 transition-colors">
+        <td className="px-4 py-3 space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-semibold text-t1 text-nav">{it.description}</p>
+          </div>
+          {specs.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-1">
+              {specs.map((spc, idx) => (
+                <span key={idx} className="bg-sf3 text-t2 text-[10px] font-medium px-2 py-0.5 rounded-kbd">
+                  {spc}
+                </span>
+              ))}
+            </div>
+          )}
+          <p className="text-caption text-t3 font-mono">
+            {it.qty}{it.unit ? ` ${it.unit}` : ""} × {formatINR(it.unit_price)} · HSN {it.hsn} ({it.gst_rate}% GST)
+          </p>
+          <LineItemPhotoCell
+            entityType="order_item"
+            entityId={it.id}
+            parentId={order.id}
+            photo={linePhotos.get(it.id) ?? null}
+            description={it.description}
+          />
+
+          {/* Workshop & Production Stage Badge */}
+          <div className="pt-1 flex flex-wrap items-center gap-2">
+            {workshop ? (
+              <div className="inline-flex items-center gap-1.5 text-[11px] bg-sf2 border border-ln px-2.5 py-1 rounded-card shadow-sh flex-wrap">
+                <span className="text-t3 font-medium">Workshop:</span>
+                <span className="text-t1 font-bold">{workshop.name}</span>
+                <span className="text-t3">({workshop.type === "own" ? "Own floor" : "Vendor"})</span>
+                {stage && (
+                  <>
+                    <span className="text-t3">·</span>
+                    <span className="text-t3 font-medium">Stage:</span>
+                    <span className="text-pos font-semibold">{stage.label_en}</span>
+                  </>
+                )}
+              </div>
+            ) : null}
+            {/* Plan/re-plan a multi-workshop route — and the ONLY place a
+                deadline (with a time) gets set. Shown even when the item
+                already sits at a single workshop from the old plain-
+                allocate path: the API replans forward from wherever the
+                item currently is, it does not require starting fresh. */}
+            {canRoute && it.production_done_at === null && (
+              <RouteModal
+                itemId={it.id}
+                itemDescription={it.description}
+                orderNo={order.order_no}
+                customerName={customer?.name ?? "Customer"}
+                workshops={routeWorkshops}
+                stages={stages}
+                templates={templateList.data?.templates ?? []}
+                todayISO={todayISO}
+              />
+            )}
+            {!workshop && (
+              <Link
+                href="/dashboard/production/allocate"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-warn bg-warnS border border-warn/30 px-2.5 py-1 rounded-card hover:border-warn transition-all shadow-sh"
+              >
+                <span>Unallocated · Tap to allocate to a workshop →</span>
+              </Link>
+            )}
+          </div>
+        </td>
+        <td className="px-4 py-3 text-right font-semibold font-mono text-t1 align-top">
+          {formatINR(it.line_total)}
+        </td>
+      </tr>
+    );
+  };
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-28 sm:pb-8">
       {/* Back Link & Page Header */}
@@ -280,86 +364,13 @@ export default async function OrderDetailPage({ params }: Props) {
               </tr>
             </thead>
             <tbody className="divide-y divide-ln2">
-              {(items ?? []).map((it) => {
-                const specs = [it.dimensions, it.material, it.fabric, it.polish, it.customization].filter(Boolean);
-                const workshop = one(it.workshops as { name: string; type: string } | null);
-                const stage = one(it.production_stage_defs as { label_en: string; label_gu: string } | null);
-
-                return (
-                  <tr key={it.id} className="hover:bg-sf2 transition-colors">
-                    <td className="px-4 py-3 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="font-semibold text-t1 text-nav">{it.description}</p>
-                      </div>
-                      {specs.length > 0 && (
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {specs.map((spc, idx) => (
-                            <span key={idx} className="bg-sf3 text-t2 text-[10px] font-medium px-2 py-0.5 rounded-kbd">
-                              {spc}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      <p className="text-caption text-t3 font-mono">
-                        {it.qty}{it.unit ? ` ${it.unit}` : ""} × {formatINR(it.unit_price)} · HSN {it.hsn} ({it.gst_rate}% GST)
-                      </p>
-                      <LineItemPhotoCell
-                        entityType="order_item"
-                        entityId={it.id}
-                        parentId={order.id}
-                        photo={linePhotos.get(it.id) ?? null}
-                        description={it.description}
-                      />
-
-                      {/* Workshop & Production Stage Badge */}
-                      <div className="pt-1 flex flex-wrap items-center gap-2">
-                        {workshop ? (
-                          <div className="inline-flex items-center gap-1.5 text-[11px] bg-sf2 border border-ln px-2.5 py-1 rounded-card shadow-sh flex-wrap">
-                            <span className="text-t3 font-medium">Workshop:</span>
-                            <span className="text-t1 font-bold">{workshop.name}</span>
-                            <span className="text-t3">({workshop.type === "own" ? "Own floor" : "Vendor"})</span>
-                            {stage && (
-                              <>
-                                <span className="text-t3">·</span>
-                                <span className="text-t3 font-medium">Stage:</span>
-                                <span className="text-pos font-semibold">{stage.label_en}</span>
-                              </>
-                            )}
-                          </div>
-                        ) : null}
-                        {/* Plan/re-plan a multi-workshop route — and the ONLY place a
-                            deadline (with a time) gets set. Shown even when the item
-                            already sits at a single workshop from the old plain-
-                            allocate path: the API replans forward from wherever the
-                            item currently is, it does not require starting fresh. */}
-                        {canRoute && it.production_done_at === null && (
-                          <RouteModal
-                            itemId={it.id}
-                            itemDescription={it.description}
-                            orderNo={order.order_no}
-                            customerName={customer?.name ?? "Customer"}
-                            workshops={routeWorkshops}
-                            stages={stages}
-                            templates={templateList.data?.templates ?? []}
-                            todayISO={todayISO}
-                          />
-                        )}
-                        {!workshop && (
-                          <Link
-                            href="/dashboard/production/allocate"
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-warn bg-warnS border border-warn/30 px-2.5 py-1 rounded-card hover:border-warn transition-all shadow-sh"
-                          >
-                            <span>Unallocated · Tap to allocate to a workshop →</span>
-                          </Link>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right font-semibold font-mono text-t1 align-top">
-                      {formatINR(it.line_total)}
-                    </td>
-                  </tr>
-                );
-              })}
+              {groupLines(items ?? []).map((group) =>
+                group.kind === "bundle" ? (
+                  <BundleGroupRows key={group.bundleId} colSpan={2} base={group.base} top={group.top} renderRow={renderRow} />
+                ) : (
+                  renderRow(group.line)
+                ),
+              )}
             </tbody>
           </table>
         </div>

@@ -15,12 +15,12 @@ import type { Database } from "@/lib/supabase/types";
 import { getMediaUrls } from "@/lib/media/actions";
 import { canViewPrices, canViewStock } from "@/lib/roles";
 import type { ProductOption } from "@/app/dashboard/quotes/types";
-import type { ProductPhoto, ProductPrice, StaffProduct, StockAt, StockLocation } from "./types";
+import { isProductKind, type ProductPhoto, type ProductPrice, type StaffProduct, type StockAt, type StockLocation } from "./types";
 
 type Client = SupabaseClient<Database>;
 
 export const PRODUCT_COLUMNS =
-  "id, name, category, description, sizes, dimensions, material, finish, unit, stock_status, active, primary_media_id, qr_code";
+  "id, name, category, description, sizes, dimensions, material, finish, unit, stock_status, active, primary_media_id, qr_code, kind, sku";
 
 const MAX_PHOTOS = 12;
 
@@ -103,7 +103,7 @@ export function stockAtLocations(
 export async function listQuoteProductOptions(supabase: Client): Promise<ProductOption[]> {
   const { data, error } = await supabase
     .from("product_prices")
-    .select("product_id, name, unit, hsn, gst_rate, base_price")
+    .select("product_id, name, unit, hsn, gst_rate, base_price, kind, sku, dimensions, material, finish")
     .eq("active", true)
     .order("name");
   if (error) {
@@ -117,6 +117,11 @@ export async function listQuoteProductOptions(supabase: Client): Promise<Product
     hsn: p.hsn,
     gst_rate: Number(p.gst_rate),
     base_price: p.base_price,
+    kind: isProductKind(p.kind) ? p.kind : "standard",
+    sku: p.sku,
+    dimensions: p.dimensions,
+    material: p.material,
+    finish: p.finish,
   }));
 }
 
@@ -169,6 +174,8 @@ export async function getStaffProduct(
   return {
     id: product.id,
     code: product.qr_code,
+    kind: isProductKind(product.kind) ? product.kind : "standard",
+    sku: product.sku,
     name: product.name,
     category: product.category,
     description: product.description,

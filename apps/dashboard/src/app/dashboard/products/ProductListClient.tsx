@@ -11,10 +11,13 @@ import Pill from "@/components/ui/Pill";
 import StickerPrintForm from "@/components/products/StickerPrintForm";
 import { formatINR } from "@/lib/format";
 import {
+  PRODUCT_KIND_LABEL,
   STOCK_STATUS_TONE,
+  isDiningComponent,
   isStockStatus,
   stockStatusLabel,
   totalQuantity,
+  type ProductKind,
   type ProductPrice,
   type StockAt,
 } from "@/lib/products/types";
@@ -22,6 +25,8 @@ import {
 export interface ProductCard {
   id: string;
   name: string;
+  kind: ProductKind;
+  sku: string | null;
   category: string | null;
   dimensions: string | null;
   stock_status: string;
@@ -93,7 +98,13 @@ export default function ProductListClient({
                 <span className="block truncate text-caption text-t3">
                   {[p.category, p.dimensions].filter(Boolean).join(" · ") || "—"}
                 </span>
-                <span className="font-mono text-meta tabular-nums text-t3">#{p.qr_code}</span>
+                <span className="flex flex-wrap items-center gap-x-2 font-mono text-meta tabular-nums text-t3">
+                  {p.sku && <span className="font-semibold text-t2">{p.sku}</span>}
+                  <span>#{p.qr_code}</span>
+                  {isDiningComponent(p.kind) && (
+                    <span className="font-sans text-t2">{PRODUCT_KIND_LABEL[p.kind]}</span>
+                  )}
+                </span>
               </span>
               <span className="flex shrink-0 flex-col items-end gap-1">
                 {isStockStatus(p.stock_status) && (

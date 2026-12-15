@@ -12,7 +12,7 @@ import { apiCall } from "@/lib/apiFetch";
 import { getCurrentSalesperson } from "@/lib/auth";
 import { canManageProducts, canRemove } from "@/lib/roles";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { STOCK_STATUSES, type ProductInput } from "./types";
+import { PRODUCT_KINDS, STOCK_STATUSES, type ProductInput } from "./types";
 
 const LIST_PATH = "/dashboard/products";
 
@@ -29,28 +29,42 @@ const quantity = z
   .transform((v) => (v === "" ? "0" : v))
   .pipe(z.coerce.number().int("Stock must be a whole number").min(0, "Stock cannot be negative").max(100_000));
 
-const ProductInputSchema = z.object({
-  name: z.string().trim().min(1, "Product name is required").max(200),
-  category: optionalText(80),
-  description: optionalText(4000),
-  sizes: optionalText(300),
-  dimensions: optionalText(300),
-  material: optionalText(200),
-  finish: optionalText(200),
-  base_price: z
-    .string()
-    .trim()
-    .refine((v) => v === "" || (/^\d+(\.\d{1,2})?$/.test(v) && Number(v) <= 9_999_999_999), "Price must be a positive amount, e.g. 42000")
-    .transform((v) => (v === "" ? null : v)),
-  gst_rate: z
-    .string()
-    .trim()
-    .refine((v) => /^\d{1,2}(\.\d{1,2})?$/.test(v), "GST rate must be between 0 and 99.99"),
-  hsn: z.string().trim().regex(/^\d{4,8}$/, "HSN must be 4–8 digits"),
-  unit: z.string().trim().min(1).max(20),
-  stock_status: z.enum(STOCK_STATUSES),
-  stock: z.record(z.string().uuid(), quantity),
-});
+const SKU_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,39}$/;
+
+const ProductInputSchema = z
+  .object({
+    kind: z.enum(PRODUCT_KINDS),
+    sku: z
+      .string()
+      .trim()
+      .refine((v) => v === "" || SKU_PATTERN.test(v), "SKU may use letters, digits and . _ / - only (max 40, e.g. DB-101)")
+      .transform((v) => (v === "" ? null : v)),
+    stock_note: optionalText(200),
+    name: z.string().trim().min(1, "Product name is required").max(200),
+    category: optionalText(80),
+    description: optionalText(4000),
+    sizes: optionalText(300),
+    dimensions: optionalText(300),
+    material: optionalText(200),
+    finish: optionalText(200),
+    base_price: z
+      .string()
+      .trim()
+      .refine((v) => v === "" || (/^\d+(\.\d{1,2})?$/.test(v) && Number(v) <= 9_999_999_999), "Price must be a positive amount, e.g. 42000")
+      .transform((v) => (v === "" ? null : v)),
+    gst_rate: z
+      .string()
+      .trim()
+      .refine((v) => /^\d{1,2}(\.\d{1,2})?$/.test(v), "GST rate must be between 0 and 99.99"),
+    hsn: z.string().trim().regex(/^\d{4,8}$/, "HSN must be 4–8 digits"),
+    unit: z.string().trim().min(1).max(20),
+    stock_status: z.enum(STOCK_STATUSES),
+    stock: z.record(z.string().uuid(), quantity),
+  })
+  .refine((v) => v.kind === "standard" || v.sku !== null, {
+    message: "A dining base or top needs a SKU / product code",
+    path: ["sku"],
+  });
 
 export interface SaveResult {
   error: string | null;

@@ -1,10 +1,14 @@
 "use client";
 
+import { useMemo } from "react";
 import { computeLineTotal } from "@/lib/gst";
 import { formatINR } from "@/lib/format";
+import { groupLines, type BundleRole } from "@/lib/bundles";
 import type { LineDraft, ProductOption } from "./types";
 
 import Button from "@/components/ui/Button";
+import ComboLineCard from "./ComboLineCard";
+import { FIELD, LABEL } from "./fieldStyles";
 
 interface Props {
   lines: LineDraft[];
@@ -13,11 +17,12 @@ interface Props {
   onApplyProduct: (key: string, product: ProductOption | null) => void;
   onRemove: (key: string) => void;
   onAdd: () => void;
+  /** Dining tables: one base + one top edited as a single card. */
+  onAddCombo: () => void;
+  onSetComponent: (key: string, role: BundleRole, product: ProductOption | null) => void;
+  onSetBundleQty: (bundleId: string, qty: string) => void;
+  onRemoveBundle: (bundleId: string) => void;
 }
-
-const FIELD =
-  "w-full rounded-md border border-ln bg-sf px-3 py-1.5 text-ui text-t1 placeholder-t3 focus:border-acc focus:outline-none transition-all";
-const LABEL = "block text-caption font-semibold text-t2 mb-1";
 
 export default function LineItemsEditor({
   lines,
@@ -26,10 +31,34 @@ export default function LineItemsEditor({
   onApplyProduct,
   onRemove,
   onAdd,
+  onAddCombo,
+  onSetComponent,
+  onSetBundleQty,
+  onRemoveBundle,
 }: Props) {
+  const groups = groupLines(lines);
+  const bases = useMemo(() => products.filter((p) => p.kind === "dining_base"), [products]);
+  const tops = useMemo(() => products.filter((p) => p.kind === "dining_top"), [products]);
   return (
     <div className="space-y-3">
-      {lines.map((line, index) => {
+      {groups.map((group, index) => {
+        if (group.kind === "bundle") {
+          return (
+            <ComboLineCard
+              key={group.bundleId}
+              index={index + 1}
+              base={group.base}
+              top={group.top}
+              bases={bases}
+              tops={tops}
+              onSetProduct={onSetComponent}
+              onUpdate={onUpdate}
+              onSetQty={onSetBundleQty}
+              onRemove={onRemoveBundle}
+            />
+          );
+        }
+        const line = group.line;
         const lineTotal = computeLineTotal(Number(line.qty) || 0, Number(line.unit_price) || 0);
         return (
           <div key={line.key} className="rounded-card border border-ln bg-sf2 p-3.5 space-y-3">
@@ -59,7 +88,7 @@ export default function LineItemsEditor({
                   <option value="">Free text (no catalog product)</option>
                   {products.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name}
+                      {p.sku ? `${p.name} (${p.sku})` : p.name}
                     </option>
                   ))}
                 </select>
@@ -179,9 +208,14 @@ export default function LineItemsEditor({
         );
       })}
 
-      <Button type="button" variant="secondary" onClick={onAdd} className="w-full justify-center">
-        + Add Line Item
-      </Button>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <Button type="button" variant="secondary" onClick={onAdd} className="w-full justify-center">
+          + Add Line Item
+        </Button>
+        <Button type="button" variant="secondary" onClick={onAddCombo} className="w-full justify-center">
+          + Add Dining Table
+        </Button>
+      </div>
     </div>
   );
 }

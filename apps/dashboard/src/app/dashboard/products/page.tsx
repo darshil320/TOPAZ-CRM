@@ -9,7 +9,7 @@ import { describeReadError } from "@/lib/readError";
 import { getMediaUrls } from "@/lib/media/actions";
 import { listProducts, type ActiveFilter } from "@/lib/products/list";
 import { listCategories, listLocations, pricesFor, stockFor, stockAtLocations } from "@/lib/products/reads";
-import { STOCK_STATUSES, STOCK_STATUS_LABEL, isStockStatus } from "@/lib/products/types";
+import { PRODUCT_KIND_LABEL, STOCK_STATUSES, STOCK_STATUS_LABEL, isProductKind, isStockStatus } from "@/lib/products/types";
 import PageHeader from "@/components/ui/PageHeader";
 import ListFilterBar from "@/components/ui/ListFilterBar";
 import Pagination from "@/components/ui/Pagination";
@@ -22,6 +22,7 @@ type Props = {
     cat?: string;
     loc?: string;
     status?: string;
+    kind?: string;
     show?: string;
     page?: string;
     limit?: string;
@@ -54,14 +55,16 @@ export default async function ProductsPage({ searchParams }: Props) {
   const category = params.cat && categories.includes(params.cat) ? params.cat : null;
   const location = locations.find((l) => l.code === params.loc) ?? null;
   const status = isStockStatus(params.status) ? params.status : null;
+  const kind = isProductKind(params.kind) && params.kind !== "standard" ? params.kind : null;
   const show: ActiveFilter = manage && (params.show === "inactive" || params.show === "all") ? params.show : "active";
-  const isFiltered = Boolean(term || category || location || status || show !== "active");
+  const isFiltered = Boolean(term || category || location || status || kind || show !== "active");
 
   const { rows, count, error } = await listProducts(supabase, {
     term,
     category,
     locationId: location?.id ?? null,
     status,
+    kind,
     show,
     from: (page - 1) * limit,
     to: page * limit - 1,
@@ -106,7 +109,7 @@ export default async function ProductsPage({ searchParams }: Props) {
       </div>
 
       <ListFilterBar
-        searchPlaceholder="Search name, category or sticker code…"
+        searchPlaceholder="Search name, SKU, category or sticker code…"
         options={categories.map((c) => ({ id: c, label: c }))}
         allOptionLabel="All categories"
         filterParam="cat"
@@ -115,6 +118,13 @@ export default async function ProductsPage({ searchParams }: Props) {
             param: "loc",
             allLabel: "All locations",
             options: locations.map((l) => ({ id: l.code, label: l.name })),
+          },
+          {
+            param: "kind",
+            allLabel: "All types",
+            options: (Object.keys(PRODUCT_KIND_LABEL) as (keyof typeof PRODUCT_KIND_LABEL)[])
+              .filter((k) => k !== "standard")
+              .map((k) => ({ id: k, label: PRODUCT_KIND_LABEL[k] })),
           },
           {
             param: "status",

@@ -18,6 +18,7 @@ import {
   Route,
   Boxes,
   ScanLine,
+  UtensilsCrossed,
 } from "lucide-react";
 import { canViewAll } from "@/lib/roles";
 
@@ -89,6 +90,8 @@ export const ICONS = {
   // QR product tags + stock (0053).
   products: (c: string) => <Boxes className={c} strokeWidth={STROKE} />,
   scan: (c: string) => <ScanLine className={c} strokeWidth={STROKE} />,
+  // Dining bases + tops, combined into tables (0056).
+  dining: (c: string) => <UtensilsCrossed className={c} strokeWidth={STROKE} />,
 } as const;
 
 /**
@@ -98,6 +101,7 @@ export const ICONS = {
  */
 const PRODUCT_ITEMS: NavItem[] = [
   { href: "/dashboard/products", label: "Products & Stock", shortLabel: "Products", icon: ICONS.products },
+  { href: "/dashboard/dining", label: "Dining Tables", shortLabel: "Dining", icon: ICONS.dining },
   { href: "/scan", label: "Scan Product QR", shortLabel: "Scan", icon: ICONS.scan, exact: true },
 ];
 

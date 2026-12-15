@@ -5,6 +5,7 @@ import { listQuoteProductOptions } from "@/lib/products/reads";
 import { getCurrentSalesperson } from "@/lib/auth";
 import PageHeader from "@/components/ui/PageHeader";
 import QuoteBuilder, { type QuoteBuilderInitial } from "../../QuoteBuilder";
+import { isBundleRole } from "@/lib/bundles";
 import type { CustomerOption, LineDraft, ProductOption } from "../../types";
 
 type Props = { params: Promise<{ id: string }> };
@@ -57,6 +58,9 @@ export default async function EditQuotePage({ params }: Props) {
     polish: str(it.polish),
     customization: str(it.customization),
     spec_notes: str(it.spec_notes),
+    // Both set or both null (0056); a half-set row is treated as an ordinary line.
+    bundle_id: it.bundle_id && isBundleRole(it.bundle_role) ? it.bundle_id : null,
+    bundle_role: it.bundle_id && isBundleRole(it.bundle_role) ? it.bundle_role : null,
   }));
 
   const initial: QuoteBuilderInitial = {

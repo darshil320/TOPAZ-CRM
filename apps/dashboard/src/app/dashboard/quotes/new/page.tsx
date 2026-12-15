@@ -3,12 +3,13 @@ import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { listQuoteProductOptions } from "@/lib/products/reads";
 import { getCurrentSalesperson } from "@/lib/auth";
+import { prefillComboLines } from "@/lib/bundles";
 import { isDispatcher, isFrontDesk } from "@/lib/roles";
 import PageHeader from "@/components/ui/PageHeader";
 import QuoteBuilder, { type QuoteBuilderInitial } from "../QuoteBuilder";
-import type { CustomerOption, ProductOption } from "../types";
+import type { CustomerOption, LineDraft, ProductOption } from "../types";
 
-type Props = { searchParams: Promise<{ customer?: string }> };
+type Props = { searchParams: Promise<{ customer?: string; dbase?: string; dtop?: string }> };
 
 const VALIDITY_DAYS = Number(process.env.QUOTE_VALIDITY_DAYS) || 15;
 
@@ -20,7 +21,12 @@ function defaultValidUntil(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function blankInitial(customerId: string, validUntil: string, terms: string): QuoteBuilderInitial {
+function blankInitial(
+  customerId: string,
+  validUntil: string,
+  terms: string,
+  combo: LineDraft[] | null,
+): QuoteBuilderInitial {
   return {
     customerId,
     discount: "0",
@@ -28,7 +34,7 @@ function blankInitial(customerId: string, validUntil: string, terms: string): Qu
     validUntil,
     terms,
     notes: "",
-    lines: [
+    lines: combo ?? [
       {
         key: "init-0",
         product_id: null,
@@ -44,6 +50,8 @@ function blankInitial(customerId: string, validUntil: string, terms: string): Qu
         polish: "",
         customization: "",
         spec_notes: "",
+        bundle_id: null,
+        bundle_role: null,
       },
     ],
   };
@@ -52,7 +60,7 @@ function blankInitial(customerId: string, validUntil: string, terms: string): Qu
 export default async function NewQuotePage({ searchParams }: Props) {
   const sp = await getCurrentSalesperson();
   if (!sp) redirect("/login");
-  const { customer } = await searchParams;
+  const { customer, dbase, dtop } = await searchParams;
 
   const supabase = await createServerSupabaseClient();
   const dispatcher = isDispatcher(sp.role);
@@ -75,6 +83,11 @@ export default async function NewQuotePage({ searchParams }: Props) {
       : VALIDITY_DAYS;
 
   const preselect = (customers ?? []).some((c) => c.id === customer) ? (customer as string) : "";
+  // The dining workspace links here with a chosen base + top; unknown ids leave the form blank.
+  const combo = prefillComboLines((products ?? []) as ProductOption[], dbase, dtop, {
+    bundleId: crypto.randomUUID(),
+    keys: ["init-0", "init-1"],
+  });
 
   return (
     <div className="space-y-4">
@@ -95,7 +108,7 @@ export default async function NewQuotePage({ searchParams }: Props) {
         mode="create"
         customers={(customers ?? []) as CustomerOption[]}
         products={(products ?? []) as ProductOption[]}
-        initial={blankInitial(preselect, defaultValidUntil(validityDays), terms)}
+        initial={blankInitial(preselect, defaultValidUntil(validityDays), terms, combo)}
         preparedFor={
           dispatcher
             ? { salespersons: sellers ?? [], required: isFrontDesk(sp.role) }

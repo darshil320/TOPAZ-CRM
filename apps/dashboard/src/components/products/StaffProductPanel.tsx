@@ -9,7 +9,9 @@ import Pill from "@/components/ui/Pill";
 import { formatINR } from "@/lib/format";
 import { round2 } from "@/lib/gst";
 import {
+  PRODUCT_KIND_LABEL,
   STOCK_STATUS_TONE,
+  isDiningComponent,
   isStockStatus,
   stockStatusLabel,
   totalQuantity,
@@ -23,6 +25,8 @@ export default function StaffProductPanel({ product }: { product: StaffProduct }
       <div className="flex flex-wrap items-center gap-2">
         {status && <Pill tone={STOCK_STATUS_TONE[status]}>{stockStatusLabel(status)}</Pill>}
         {!product.active && <Pill tone="warn">Inactive</Pill>}
+        {isDiningComponent(product.kind) && <Pill tone="neutral" dot={false}>{PRODUCT_KIND_LABEL[product.kind]}</Pill>}
+        {product.sku && <span className="font-mono text-caption font-semibold tabular-nums text-t2">{product.sku}</span>}
         <span className="font-mono text-caption tabular-nums text-t3">#{product.code}</span>
       </div>
 

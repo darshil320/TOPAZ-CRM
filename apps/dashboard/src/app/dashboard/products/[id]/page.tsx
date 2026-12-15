@@ -1,13 +1,17 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ChevronLeft, Eye, Pencil } from "lucide-react";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getCurrentSalesperson } from "@/lib/auth";
-import { canManageProducts, canRemove } from "@/lib/roles";
+import { canManageProducts, canRemove, canViewProductSales, canViewStock } from "@/lib/roles";
 import { isUuid } from "@/lib/search";
 import { getStaffProduct } from "@/lib/products/reads";
 import { getProductQr } from "@/lib/products/actions";
 import { buttonVariants } from "@/components/ui/Button";
+import { Skeleton } from "@/components/Skeleton";
+import ProductSales from "@/components/products/ProductSales";
+import StockHistory from "@/components/products/StockHistory";
 import ProductPhotos from "@/components/products/ProductPhotos";
 import ProductSpecs from "@/components/products/ProductSpecs";
 import StaffProductPanel from "@/components/products/StaffProductPanel";
@@ -31,6 +35,8 @@ export default async function ProductPage({ params, searchParams }: Props) {
 
   const manage = canManageProducts(sp.role);
   const failedPhotos = Number(flags.photos_failed) || 0;
+  const showHistory = canViewStock(sp.role);
+  const showSales = canViewProductSales(sp.role);
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 pb-8">
@@ -98,6 +104,25 @@ export default async function ProductPage({ params, searchParams }: Props) {
           )}
         </div>
       </div>
+
+      {(showHistory || showSales) && (
+        <div className="grid gap-4 md:grid-cols-2">
+          {showHistory && (
+            <Suspense fallback={<HistoryFallback />}>
+              <StockHistory productId={product.id} />
+            </Suspense>
+          )}
+          {showSales && (
+            <Suspense fallback={<HistoryFallback />}>
+              <ProductSales productId={product.id} />
+            </Suspense>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+function HistoryFallback() {
+  return <Skeleton className="h-48 w-full rounded-card" />;
 }

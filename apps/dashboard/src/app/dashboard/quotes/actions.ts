@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { apiHeaders } from "@/lib/apiAuth";
+import { validateBundles } from "@/lib/bundles";
 import type { QuotePayload } from "./types";
 
 // Reads go straight to Supabase under RLS; only side-effecting writes route
@@ -43,7 +44,7 @@ function validatePayload(payload: QuotePayload): string | null {
     if (!(rate >= 0 && rate <= 100)) return `Line ${n}: GST rate must be between 0 and 100`;
   }
   if (Number(payload.discount || "0") < 0) return "Discount cannot be negative";
-  return null;
+  return validateBundles(payload.items);
 }
 
 export async function createQuote(payload: QuotePayload): Promise<QuoteResult> {

@@ -4,6 +4,7 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { computeTotals, HOME_STATE } from "@/lib/gst";
 import { formatINR } from "@/lib/format";
+import { comboLines, validateBundles, withComponentProduct, type BundleRole } from "@/lib/bundles";
 import { STATE_OPTIONS } from "./states";
 import { createQuote, updateQuote } from "./actions";
 import CustomerPicker from "./CustomerPicker";
@@ -58,6 +59,8 @@ function emptyLine(key: string): LineDraft {
     polish: "",
     customization: "",
     spec_notes: "",
+    bundle_id: null,
+    bundle_role: null,
   };
 }
 
@@ -77,6 +80,8 @@ function toItemPayload(line: LineDraft) {
     polish: opt(line.polish),
     customization: opt(line.customization),
     spec_notes: opt(line.spec_notes),
+    bundle_id: line.bundle_id,
+    bundle_role: line.bundle_role,
   };
 }
 
@@ -112,6 +117,29 @@ export default function QuoteBuilder({
 
   const removeLine = (key: string) => {
     setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
+  };
+
+  /** A blank dining table: two linked lines, products chosen on the card. */
+  const addCombo = () => {
+    const keys = [`l_${nextKey.current++}`, `l_${nextKey.current++}`] as const;
+    const pair = comboLines(null, null, { bundleId: crypto.randomUUID(), keys });
+    setLines((prev) => [...prev, ...pair]);
+  };
+
+  const removeBundle = (bundleId: string) => {
+    setLines((prev) => {
+      const rest = prev.filter((l) => l.bundle_id !== bundleId);
+      return rest.length > 0 ? rest : [emptyLine(`l_${nextKey.current++}`)];
+    });
+  };
+
+  const setComponent = (key: string, role: BundleRole, product: ProductOption | null) => {
+    setLines((prev) => prev.map((l) => (l.key === key ? withComponentProduct(l, role, product) : l)));
+  };
+
+  // Both halves of a table always carry the same quantity.
+  const setBundleQty = (bundleId: string, qty: string) => {
+    setLines((prev) => prev.map((l) => (l.bundle_id === bundleId ? { ...l, qty } : l)));
   };
 
   const updateLine = (key: string, patch: Partial<LineDraft>) => {
@@ -155,12 +183,19 @@ export default function QuoteBuilder({
       setError("Choose the salesperson this quotation is for.");
       return;
     }
+    // A dining table's blank half is kept so the check below can name what is missing,
+    // instead of silently dropping it and saving a table with one part.
     const cleanLines = lines
-      .filter((l) => l.description.trim().length > 0)
+      .filter((l) => l.description.trim().length > 0 || l.bundle_id !== null)
       .map(toItemPayload);
 
     if (cleanLines.length === 0) {
       setError("Add at least one line item with a description.");
+      return;
+    }
+    const bundleError = validateBundles(cleanLines);
+    if (bundleError) {
+      setError(bundleError);
       return;
     }
 
@@ -234,6 +269,10 @@ export default function QuoteBuilder({
           onApplyProduct={applyProduct}
           onRemove={removeLine}
           onAdd={addLine}
+          onAddCombo={addCombo}
+          onSetComponent={setComponent}
+          onSetBundleQty={setBundleQty}
+          onRemoveBundle={removeBundle}
         />
       </Card>
 

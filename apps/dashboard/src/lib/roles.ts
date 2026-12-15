@@ -33,3 +33,11 @@ export const isFrontDesk = (role: MaybeRole) => role === "front_desk";
 export const canViewPrices = (role: MaybeRole) => PRICE_VIEW.includes(role ?? "");
 export const canViewStock = (role: MaybeRole) => STOCK_VIEW.includes(role ?? "");
 export const canManageProducts = (role: MaybeRole) => PRODUCT_MANAGE.includes(role ?? "");
+/** Who may start a quotation (api/quotations.py): owner-level, admin, the front desk, and salespersons. */
+export const canCreateQuote = (role: MaybeRole) => isDispatcher(role) || role === "salesperson";
+/**
+ * The per-product sales list. Presentation only: orders RLS scopes a salesperson to their own
+ * customers, so for them the list would be silently partial — it is offered to the roles that
+ * read every order.
+ */
+export const canViewProductSales = (role: MaybeRole) => canViewAll(role) || role === "accounts";

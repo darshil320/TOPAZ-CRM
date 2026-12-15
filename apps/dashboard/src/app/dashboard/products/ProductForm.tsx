@@ -18,10 +18,14 @@ import { CATALOG_PHOTO, uploadImage } from "@/lib/media/uploadImage";
 import {
   STOCK_STATUSES,
   STOCK_STATUS_LABEL,
+  isDiningComponent,
+  stockLevel,
   type ProductInput,
+  type ProductKind,
   type StockLocation,
   type StockStatus,
 } from "@/lib/products/types";
+import KindPicker from "./KindPicker";
 import PendingPhotos, { toPending, type PendingPhoto } from "./PendingPhotos";
 import StockInputs from "./StockInputs";
 
@@ -31,9 +35,20 @@ const GST_SUGGESTIONS = ["0", "5", "12", "18", "28", "40"];
 const INPUT =
   "w-full rounded-md border border-ln bg-sf2 px-3 py-2 text-ui text-t1 placeholder-t3 focus:border-acc focus:bg-sf focus:outline-none";
 
-function suggestedStatus(stock: Record<string, string>, current: StockStatus): StockStatus {
+/** Category a dining part is filed under unless the user typed their own. */
+const KIND_CATEGORY: Record<ProductKind, string> = {
+  standard: "",
+  dining_base: "Dining Base",
+  dining_top: "Dining Top",
+};
+
+function suggestedStatus(stock: Record<string, string>, current: StockStatus, kind: ProductKind): StockStatus {
   if (current === "made_to_order") return current;
   const total = Object.values(stock).reduce((sum, v) => sum + (Number.parseInt(v || "0", 10) || 0), 0);
+  if (isDiningComponent(kind)) {
+    const level = stockLevel(total);
+    return level === "out" ? "out_of_stock" : level === "low" ? "low_stock" : "in_stock";
+  }
   return total > 0 ? "in_stock" : "out_of_stock";
 }
 
@@ -69,8 +84,19 @@ export default function ProductForm({
   const setQty = (locationId: string, value: string) =>
     setForm((prev) => {
       const stock = { ...prev.stock, [locationId]: value };
-      return { ...prev, stock, stock_status: statusTouched ? prev.stock_status : suggestedStatus(stock, prev.stock_status) };
+      const stock_status = statusTouched ? prev.stock_status : suggestedStatus(stock, prev.stock_status, prev.kind);
+      return { ...prev, stock, stock_status };
     });
+
+  // Switching type files the part under its own category unless the user typed one.
+  const setKind = (kind: ProductKind) =>
+    setForm((prev) => {
+      const untouched = prev.category === "" || prev.category === KIND_CATEGORY[prev.kind];
+      const stock_status = statusTouched ? prev.stock_status : suggestedStatus(prev.stock, prev.stock_status, kind);
+      return { ...prev, kind, category: untouched ? KIND_CATEGORY[kind] : prev.category, stock_status };
+    });
+
+  const isComponent = isDiningComponent(form.kind);
 
   const patchPhoto = (key: string, patch: Partial<PendingPhoto>) =>
     setPhotos((prev) => prev.map((p) => (p.key === key ? { ...p, ...patch } : p)));
@@ -147,6 +173,26 @@ export default function ProductForm({
         </Section>
       )}
 
+      <Section title="Type & code" note="A dining base and a dining top are stocked separately and combined on quotations">
+        <KindPicker value={form.kind} onChange={setKind} disabled={busy} />
+        <Field label={isComponent ? "SKU / product code *" : "SKU / product code"}>
+          <input
+            className={`${INPUT} font-mono tabular-nums uppercase`}
+            value={form.sku}
+            onChange={(e) => set("sku", e.target.value)}
+            placeholder={form.kind === "dining_top" ? "DT-201" : "DB-101"}
+            maxLength={40}
+            required={isComponent}
+            aria-describedby="sku-hint"
+          />
+          <span id="sku-hint" className="block text-meta text-t3">
+            {isComponent
+              ? "Unique. Printed on quotations and orders, so staff can tell similar parts apart."
+              : "Optional for standard products. Letters, digits and . _ / - only."}
+          </span>
+        </Field>
+      </Section>
+
       <Section title="Details">
         <Field label="Product name *">
           <input className={INPUT} value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Royal 3-seater sofa" maxLength={200} required />
@@ -205,6 +251,15 @@ export default function ProductForm({
 
       <Section title="Stock" note="Staff only — locations are never shown to customers">
         <StockInputs locations={locations} values={form.stock} onChange={setQty} disabled={busy} />
+        <Field label="Note for stock history (optional)">
+          <input
+            className={INPUT}
+            value={form.stock_note}
+            onChange={(e) => set("stock_note", e.target.value)}
+            placeholder="e.g. Received from vendor, recount"
+            maxLength={200}
+          />
+        </Field>
         <Field label="Stock status">
           <select
             className={INPUT}
@@ -225,7 +280,7 @@ export default function ProductForm({
 
       <div>
         {error && <p className="mb-2 text-caption font-semibold text-warn">{error}</p>}
-        <Button type="submit" disabled={busy || !form.name.trim()} className="w-full justify-center md:w-auto">
+        <Button type="submit" disabled={busy || !form.name.trim() || (isComponent && !form.sku.trim())} className="w-full justify-center md:w-auto">
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {phase === "saving" ? "Saving…" : phase === "uploading" ? "Uploading photos…" : productId ? "Save changes" : "Save & create QR"}
         </Button>

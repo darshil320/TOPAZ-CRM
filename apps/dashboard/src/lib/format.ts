@@ -89,3 +89,18 @@ export function daysUntilLabel(
   if (days === 0) return { text: "Due today", tone: "warn" };
   return { text: `Due in ${days} day${days === 1 ? "" : "s"}`, tone: "plain" };
 }
+
+/** "24 Jul 2026, 3:05 pm" in the showroom timezone; "—" when absent or unparseable. */
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("en-IN", {
+    timeZone: SHOWROOM_TZ,
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
