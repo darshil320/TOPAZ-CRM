@@ -591,6 +591,8 @@ A blocks everything. B, C, D can run same day. E is independent until F needs it
 
 ### Product sets (`0057`) — migration, then API, then dashboard
 
+**Status: LIVE in prod since 2026-12-16** (commit `089a8bd`). `0057` was applied through the API container (dry-run first, `schema_migrations` row in the same transaction; 181 products, all `standard`, untouched), the API was reloaded and `smoke.sh` passed (the two Celery lines are the known post-reload false-negatives — `celery inspect ping` answered), and Vercel `topaz-crm` deployed the dashboard. The authenticated create/edit-a-set path was not exercised against prod.
+
 A **set** is a parent product (`products.kind = 'set'`) made of other catalog products,
 listed in `product_components (parent_id, child_id, role, quantity, sort)`. A part is ANY
 existing non-set product (no nesting). `set_template` names the shape: `'dining'` = exactly a
