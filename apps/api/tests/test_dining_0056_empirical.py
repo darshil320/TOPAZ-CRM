@@ -408,6 +408,10 @@ def test_the_migration_can_be_applied_twice():
     conn = psycopg2.connect(RLS_DB_URL)
     try:
         with conn.cursor() as cur:
+            # 0057 appended a column to product_prices; `create or replace view` cannot
+            # shrink it back, so 0056's narrower definition is replayed on a fresh view.
+            # (The re-run scenario is "0056 timed out, before 0057 existed".)
+            cur.execute("drop view if exists product_prices")
             cur.execute(sql)
             cur.execute("select count(*) from stock_movements")
     finally:

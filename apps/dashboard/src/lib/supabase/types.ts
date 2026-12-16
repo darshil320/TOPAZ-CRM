@@ -929,9 +929,11 @@ export type Database = {
           finish: string | null
           stock_status: string
           qr_code: string
-          /** 'standard' | 'dining_base' | 'dining_top' (0056). */
+          /** 'standard' | 'dining_base' | 'dining_top' | 'set' (0056/0057). */
           kind: string
           sku: string | null
+          /** 'dining' | null — only meaningful when kind = 'set' (0057). */
+          set_template: string | null
         }
         Insert: {
           active?: boolean
@@ -954,6 +956,7 @@ export type Database = {
           qr_code?: string
           kind?: string
           sku?: string | null
+          set_template?: string | null
         }
         Update: {
           active?: boolean
@@ -975,6 +978,7 @@ export type Database = {
           stock_status?: string
           kind?: string
           sku?: string | null
+          set_template?: string | null
         }
         Relationships: [
           {
@@ -982,6 +986,46 @@ export type Database = {
             columns: ["primary_media_id"]
             isOneToOne: false
             referencedRelation: "media"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      /** Parts of a set (0057): a set product's children. Browser SELECT only — written by the API. */
+      product_components: {
+        Row: {
+          parent_id: string
+          child_id: string
+          role: string
+          quantity: number
+          sort: number
+        }
+        Insert: {
+          parent_id: string
+          child_id: string
+          role: string
+          quantity?: number
+          sort?: number
+        }
+        Update: {
+          parent_id?: string
+          child_id?: string
+          role?: string
+          quantity?: number
+          sort?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "product_components_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "product_components_child_id_fkey"
+            columns: ["child_id"]
+            isOneToOne: false
+            referencedRelation: "products"
             referencedColumns: ["id"]
           },
         ]
@@ -2114,6 +2158,8 @@ export type Database = {
           dimensions: string | null
           material: string | null
           finish: string | null
+          /** 'dining' | null (0057). */
+          set_template: string | null
         }
         Relationships: []
       }

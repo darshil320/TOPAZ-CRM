@@ -14,13 +14,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/types";
 import { getMediaUrls } from "@/lib/media/actions";
 import { canViewPrices, canViewStock } from "@/lib/roles";
-import type { ProductOption } from "@/app/dashboard/quotes/types";
+import type { ProductOption, SetPartRef } from "@/app/dashboard/quotes/types";
+import { selectInChunks } from "@/lib/supabase/inChunks";
+import { templateOf } from "./sets";
 import { isProductKind, type ProductPhoto, type ProductPrice, type StaffProduct, type StockAt, type StockLocation } from "./types";
 
 type Client = SupabaseClient<Database>;
 
 export const PRODUCT_COLUMNS =
-  "id, name, category, description, sizes, dimensions, material, finish, unit, stock_status, active, primary_media_id, qr_code, kind, sku";
+  "id, name, category, description, sizes, dimensions, material, finish, unit, stock_status, active, primary_media_id, qr_code, kind, sku, set_template";
 
 const MAX_PHOTOS = 12;
 
@@ -103,14 +105,20 @@ export function stockAtLocations(
 export async function listQuoteProductOptions(supabase: Client): Promise<ProductOption[]> {
   const { data, error } = await supabase
     .from("product_prices")
-    .select("product_id, name, unit, hsn, gst_rate, base_price, kind, sku, dimensions, material, finish")
+    .select("product_id, name, unit, hsn, gst_rate, base_price, kind, sku, dimensions, material, finish, set_template")
     .eq("active", true)
     .order("name");
   if (error) {
     console.error("quote product options read failed", error);
     return [];
   }
-  return (data ?? []).map((p) => ({
+  const rows = data ?? [];
+  // One more query, and only when the catalog has sets: their parts, in display order.
+  const parts = await setPartRefs(
+    supabase,
+    rows.filter((p) => p.kind === "set").map((p) => p.product_id),
+  );
+  return rows.map((p) => ({
     id: p.product_id,
     name: p.name,
     unit: p.unit,
@@ -118,11 +126,27 @@ export async function listQuoteProductOptions(supabase: Client): Promise<Product
     gst_rate: Number(p.gst_rate),
     base_price: p.base_price,
     kind: isProductKind(p.kind) ? p.kind : "standard",
+    set_template: p.kind === "set" ? templateOf(p.set_template) : null,
+    parts: parts.get(p.product_id) ?? [],
     sku: p.sku,
     dimensions: p.dimensions,
     material: p.material,
     finish: p.finish,
   }));
+}
+
+/** set id → its parts (child, role, quantity) in display order. A failed read yields none. */
+async function setPartRefs(supabase: Client, setIds: string[]): Promise<Map<string, SetPartRef[]>> {
+  const links = await selectInChunks(setIds, (chunk) =>
+    supabase.from("product_components").select("parent_id, child_id, role, quantity, sort").in("parent_id", chunk),
+  );
+  if (links.error) console.error("set parts read failed", links.error);
+  const out = new Map<string, SetPartRef[]>();
+  const ordered = [...links.data].sort((a, b) => a.sort - b.sort || a.role.localeCompare(b.role));
+  for (const l of ordered) {
+    out.set(l.parent_id, [...(out.get(l.parent_id) ?? []), { child_id: l.child_id, role: l.role, quantity: l.quantity }]);
+  }
+  return out;
 }
 
 async function productPhotos(supabase: Client, productId: string, primaryId: string | null) {
@@ -175,6 +199,7 @@ export async function getStaffProduct(
     id: product.id,
     code: product.qr_code,
     kind: isProductKind(product.kind) ? product.kind : "standard",
+    set_template: templateOf(product.set_template),
     sku: product.sku,
     name: product.name,
     category: product.category,

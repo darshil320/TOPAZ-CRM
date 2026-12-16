@@ -9,7 +9,10 @@ import { describeReadError } from "@/lib/readError";
 import { getMediaUrls } from "@/lib/media/actions";
 import { listProducts, type ActiveFilter } from "@/lib/products/list";
 import { listCategories, listLocations, pricesFor, stockFor, stockAtLocations } from "@/lib/products/reads";
-import { PRODUCT_KIND_LABEL, STOCK_STATUSES, STOCK_STATUS_LABEL, isProductKind, isStockStatus } from "@/lib/products/types";
+import { getSetParts } from "@/lib/products/setReads";
+import { PRODUCT_TYPES, describeParts, isProductTypeId, isSet, limitText, setsAvailableText, summarizeSet } from "@/lib/products/sets";
+import { STOCK_STATUSES, STOCK_STATUS_LABEL, isStockStatus } from "@/lib/products/types";
+import { canViewPrices } from "@/lib/roles";
 import PageHeader from "@/components/ui/PageHeader";
 import ListFilterBar from "@/components/ui/ListFilterBar";
 import Pagination from "@/components/ui/Pagination";
@@ -55,16 +58,16 @@ export default async function ProductsPage({ searchParams }: Props) {
   const category = params.cat && categories.includes(params.cat) ? params.cat : null;
   const location = locations.find((l) => l.code === params.loc) ?? null;
   const status = isStockStatus(params.status) ? params.status : null;
-  const kind = isProductKind(params.kind) && params.kind !== "standard" ? params.kind : null;
+  const type = isProductTypeId(params.kind) ? params.kind : null;
   const show: ActiveFilter = manage && (params.show === "inactive" || params.show === "all") ? params.show : "active";
-  const isFiltered = Boolean(term || category || location || status || kind || show !== "active");
+  const isFiltered = Boolean(term || category || location || status || type || show !== "active");
 
   const { rows, count, error } = await listProducts(supabase, {
     term,
     category,
     locationId: location?.id ?? null,
     status,
-    kind,
+    type,
     show,
     from: (page - 1) * limit,
     to: page * limit - 1,
@@ -72,18 +75,38 @@ export default async function ProductsPage({ searchParams }: Props) {
   const readFailure = describeReadError(error, "products");
 
   const ids = rows.map((r) => r.id);
-  const [prices, stock, thumbs] = await Promise.all([
+  // One batched read for every set on the page, however many there are.
+  const setIds = rows.filter((r) => isSet(r.kind)).map((r) => r.id);
+  const [prices, stock, thumbs, setParts] = await Promise.all([
     pricesFor(supabase, sp.role, ids),
     stockFor(supabase, sp.role, ids),
     getMediaUrls(rows.map((r) => r.primary_media_id).filter((m): m is string => Boolean(m)), true),
+    getSetParts(supabase, sp.role, setIds),
   ]);
+  const showPrices = canViewPrices(sp.role);
 
-  const cards: ProductCard[] = rows.map((r) => ({
-    ...r,
-    thumbUrl: r.primary_media_id ? thumbs.data?.[r.primary_media_id]?.url ?? null : null,
-    price: prices.get(r.id) ?? null,
-    stock: stockVisible ? stockAtLocations(locations, stock.get(r.id)) : null,
-  }));
+  const cards: ProductCard[] = rows.map((r) => {
+    const parts = isSet(r.kind) ? (setParts.bySet.get(r.id) ?? []) : null;
+    const summary = parts ? summarizeSet(parts) : null;
+    return {
+      ...r,
+      thumbUrl: r.primary_media_id ? thumbs.data?.[r.primary_media_id]?.url ?? null : null,
+      price: prices.get(r.id) ?? null,
+      stock: stockVisible ? stockAtLocations(locations, stock.get(r.id)) : null,
+      setInfo:
+        parts && summary
+          ? {
+              partsLine: describeParts(parts) || "No parts yet",
+              total: summary.pricing.total,
+              priceIncomplete: showPrices && summary.pricing.total === null,
+              available: setsAvailableText(summary.availability.sets),
+              unavailable: summary.availability.sets === 0,
+              limit: limitText(summary.availability, parts.length),
+              inactivePart: parts.some((p) => !p.active),
+            }
+          : null,
+    };
+  });
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto pb-8">
@@ -122,9 +145,7 @@ export default async function ProductsPage({ searchParams }: Props) {
           {
             param: "kind",
             allLabel: "All types",
-            options: (Object.keys(PRODUCT_KIND_LABEL) as (keyof typeof PRODUCT_KIND_LABEL)[])
-              .filter((k) => k !== "standard")
-              .map((k) => ({ id: k, label: PRODUCT_KIND_LABEL[k] })),
+            options: PRODUCT_TYPES.map((t) => ({ id: t.id, label: t.label })),
           },
           {
             param: "status",
@@ -134,6 +155,12 @@ export default async function ProductsPage({ searchParams }: Props) {
           ...(manage ? [{ param: "show", allLabel: "Active only", options: SHOW_OPTIONS }] : []),
         ]}
       />
+
+      {setParts.error && (
+        <div className="rounded-md border border-warn/20 bg-warnS px-4 py-3 text-caption font-semibold text-warn">
+          Some set parts did not load — set prices and availability below may be incomplete. Refresh to retry.
+        </div>
+      )}
 
       {readFailure ? (
         <div className="rounded-md border border-warn/20 bg-warnS px-4 py-3 text-caption font-semibold text-warn">
@@ -154,7 +181,7 @@ export default async function ProductsPage({ searchParams }: Props) {
         </div>
       ) : (
         <div className="bg-sf rounded-card border border-ln overflow-hidden shadow-sh">
-          <ProductListClient products={cards} canPrint={manage} />
+          <ProductListClient products={cards} canPrint={manage} canEdit={manage} />
           <div className="p-4 border-t border-ln">
             <Pagination page={page} limit={limit} total={count} />
           </div>

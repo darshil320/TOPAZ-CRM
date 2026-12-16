@@ -7,6 +7,8 @@ import { getCurrentSalesperson } from "@/lib/auth";
 import { canManageProducts, canRemove, canViewProductSales, canViewStock } from "@/lib/roles";
 import { isUuid } from "@/lib/search";
 import { getStaffProduct } from "@/lib/products/reads";
+import { getStaffSetExtras } from "@/lib/products/setReads";
+import { isSet } from "@/lib/products/sets";
 import { getProductQr } from "@/lib/products/actions";
 import { buttonVariants } from "@/components/ui/Button";
 import { Skeleton } from "@/components/Skeleton";
@@ -14,7 +16,9 @@ import ProductSales from "@/components/products/ProductSales";
 import StockHistory from "@/components/products/StockHistory";
 import ProductPhotos from "@/components/products/ProductPhotos";
 import ProductSpecs from "@/components/products/ProductSpecs";
+import SetPartsSection from "@/components/products/SetPartsSection";
 import StaffProductPanel from "@/components/products/StaffProductPanel";
+import UsedInSets from "@/components/products/UsedInSets";
 import StickerPrintForm from "@/components/products/StickerPrintForm";
 import { ActiveToggle, PhotoManager } from "./ProductAdminTools";
 
@@ -32,6 +36,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
   const supabase = await createServerSupabaseClient();
   const [product, qr] = await Promise.all([getStaffProduct(supabase, sp.role, { id }), getProductQr(id)]);
   if (!product) notFound();
+  const extras = await getStaffSetExtras(supabase, sp.role, product);
 
   const manage = canManageProducts(sp.role);
   const failedPhotos = Number(flags.photos_failed) || 0;
@@ -78,6 +83,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
         <div className="space-y-4">
           <StaffProductPanel product={product} />
           <ProductSpecs product={product} />
+          <UsedInSets sets={extras.usedIn} />
 
           <section className="space-y-3 rounded-card border border-ln bg-sf p-4 shadow-sh">
             <div className="flex items-start gap-4">
@@ -105,7 +111,16 @@ export default async function ProductPage({ params, searchParams }: Props) {
         </div>
       </div>
 
-      {(showHistory || showSales) && (
+      {extras.view && (
+        <SetPartsSection
+          template={product.set_template}
+          parts={extras.view.parts}
+          thumbs={extras.view.thumbs}
+          incomplete={extras.view.error}
+        />
+      )}
+
+      {(showHistory || showSales) && !isSet(product.kind) && (
         <div className="grid gap-4 md:grid-cols-2">
           {showHistory && (
             <Suspense fallback={<HistoryFallback />}>

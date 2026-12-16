@@ -24,7 +24,7 @@ PUBLIC_COLUMNS: tuple[str, ...] = (
 # refuses to change it (0053).
 EDITABLE_COLUMNS: tuple[str, ...] = (
     "name", "category", "description", "sizes", "dimensions", "material", "finish",
-    "hsn", "gst_rate", "base_price", "unit", "stock_status", "kind", "sku",
+    "hsn", "gst_rate", "base_price", "unit", "stock_status", "kind", "sku", "set_template",
 )
 
 # No photos: the client decided customers see text details only (2026-11-19), so the
@@ -41,6 +41,26 @@ async def get_public_by_code(session: AsyncSession, code: str) -> dict | None:
     result = await session.execute(text(PUBLIC_PRODUCT_SQL), {"code": code})
     row = result.mappings().first()
     return None if row is None else dict(row)
+
+
+# A set's parts, as a customer sees them: the same allowlist as a product, plus the role
+# and quantity. No price, SKU, stock, location or photo — and a retired part is hidden.
+PUBLIC_PARTS_SQL = (
+    "SELECT pc.role, pc.quantity, "
+    + ", ".join(f"c.{col}" for col in PUBLIC_COLUMNS)
+    + " FROM product_components pc"
+    " JOIN products p ON p.id = pc.parent_id"
+    " JOIN products c ON c.id = pc.child_id"
+    " WHERE p.qr_code = :code AND p.active = true AND c.active = true"
+    " ORDER BY pc.sort, c.name"
+)
+
+
+async def get_public_parts(session: AsyncSession, code: str) -> list[dict]:
+    """The customer view of the parts of the ACTIVE set whose sticker code is `code`
+    (empty for a product that is not a set)."""
+    result = await session.execute(text(PUBLIC_PARTS_SQL), {"code": code})
+    return [dict(r) for r in result.mappings().all()]
 
 
 async def get_product(session: AsyncSession, product_id: UUID) -> dict | None:
@@ -190,6 +210,56 @@ async def kinds_by_id(session: AsyncSession, product_ids: list[UUID]) -> dict[UU
         {"ids": [str(i) for i in product_ids]},
     )
     return {UUID(str(r[0])): r[1] for r in result.all()}
+
+
+async def get_components(session: AsyncSession, parent_id: UUID) -> list[dict]:
+    """A set's parts in display order: [{child_id, role, quantity}]."""
+    result = await session.execute(
+        text("SELECT child_id, role, quantity FROM product_components"
+             " WHERE parent_id = :id ORDER BY sort, role"),
+        {"id": str(parent_id)},
+    )
+    return [{"child_id": UUID(str(r[0])), "role": r[1], "quantity": int(r[2])}
+            for r in result.all()]
+
+
+async def replace_components(
+    session: AsyncSession, parent_id: UUID, parts: list[dict]
+) -> None:
+    """Make `parts` ([{child_id, role, quantity}]) the whole parts list of the set: the
+    old rows go, the new ones are written in list order. Two statements, one caller
+    transaction. The parts table has no browser write path, so this is the only writer."""
+    await session.execute(
+        text("DELETE FROM product_components WHERE parent_id = :id"), {"id": str(parent_id)}
+    )
+    if not parts:
+        return
+    await session.execute(
+        text(
+            "INSERT INTO product_components (parent_id, child_id, role, quantity, sort)"
+            " SELECT :pid, p.child_id, p.role, p.quantity, p.sort"
+            " FROM unnest(cast(:children as uuid[]), cast(:roles as text[]),"
+            "             cast(:quantities as int[]), cast(:sorts as int[]))"
+            "   AS p(child_id, role, quantity, sort)"
+        ),
+        {
+            "pid": str(parent_id),
+            "children": [str(p["child_id"]) for p in parts],
+            "roles": [p["role"] for p in parts],
+            "quantities": [p["quantity"] for p in parts],
+            "sorts": list(range(len(parts))),
+        },
+    )
+
+
+async def parent_set_names(session: AsyncSession, product_id: UUID) -> list[str]:
+    """Names of the sets this product is a part of (blocks it becoming a set itself)."""
+    result = await session.execute(
+        text("SELECT p.name FROM product_components pc JOIN products p ON p.id = pc.parent_id"
+             " WHERE pc.child_id = :id ORDER BY p.name"),
+        {"id": str(product_id)},
+    )
+    return [r[0] for r in result.all()]
 
 
 async def sticker_rows(session: AsyncSession, product_ids: list[UUID]) -> list[dict]:

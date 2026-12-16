@@ -12,8 +12,10 @@ import { z } from "zod";
 const SERVER_API = process.env.TOPAZ_API_URL ?? "http://localhost:8000";
 const TIMEOUT_MS = 8_000;
 
-const PublicProductSchema = z.object({
-  code: z.string(),
+/** One part of a set. Same rule as the product: only these customer-safe fields are declared. */
+const PublicPartSchema = z.object({
+  role: z.string(),
+  quantity: z.number().int().min(1).default(1),
   name: z.string(),
   category: z.string().nullable().optional(),
   description: z.string().nullable().optional(),
@@ -23,6 +25,20 @@ const PublicProductSchema = z.object({
   finish: z.string().nullable().optional(),
 });
 
+const PublicProductSchema = z.object({
+  code: z.string(),
+  name: z.string(),
+  category: z.string().nullable().optional(),
+  description: z.string().nullable().optional(),
+  sizes: z.string().nullable().optional(),
+  dimensions: z.string().nullable().optional(),
+  material: z.string().nullable().optional(),
+  finish: z.string().nullable().optional(),
+  /** The parts of a set (0057); empty for every other product. No price, stock, SKU or photos. */
+  parts: z.array(PublicPartSchema).default([]),
+});
+
+export type PublicPart = z.infer<typeof PublicPartSchema>;
 export type PublicProduct = z.infer<typeof PublicProductSchema>;
 
 export type PublicLoad =

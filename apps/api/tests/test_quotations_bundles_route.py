@@ -127,12 +127,18 @@ def test_a_malformed_combo_is_a_readable_422_and_writes_nothing(wired, items, ne
     assert wired["created"] == [] and not wired["committed"]
 
 
-def test_the_wrong_kind_of_product_is_refused(wired):
-    wired["kinds"][TOP_ID] = "standard"
+def test_a_set_cannot_be_quoted_as_a_part(wired):
+    wired["kinds"][TOP_ID] = "set"
     with pytest.raises(HTTPException) as exc:
         _create(_combo())
     assert exc.value.status_code == 422 and "Dining Top" in exc.value.detail
     assert wired["created"] == []
+
+
+def test_a_standard_product_is_accepted_as_a_part(wired):
+    wired["kinds"][TOP_ID] = "standard"
+    _create(_combo())
+    assert len(wired["created"]) == 1
 
 
 def test_a_retired_product_is_refused(wired):
@@ -177,8 +183,8 @@ def test_a_quote_has_a_sane_upper_bound_on_lines():
     quotations.QuoteUpdate(items=lines[:-1])
 
 
-def test_an_edit_with_the_wrong_kind_of_product_is_refused(wired):
-    wired["kinds"][BASE_ID] = "dining_top"
+def test_an_edit_with_a_set_as_a_part_is_refused(wired):
+    wired["kinds"][BASE_ID] = "set"
     with pytest.raises(HTTPException) as exc:
         _update(_combo())
     assert exc.value.status_code == 422 and "Dining Base" in exc.value.detail

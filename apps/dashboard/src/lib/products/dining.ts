@@ -14,6 +14,8 @@ import { getMediaUrls } from "@/lib/media/actions";
 import { canViewPrices } from "@/lib/roles";
 import type { BundleRole } from "@/lib/bundles";
 import { listLocations } from "./reads";
+import { getSetParts } from "./setReads";
+import { limitText, setsAvailableText, summarizeSet } from "./sets";
 import { isDiningComponent } from "./types";
 
 type Client = SupabaseClient<Database>;
@@ -116,4 +118,63 @@ export async function listDiningParts(supabase: Client, role: string | null | un
     capped: bases.length >= DINING_PART_LIMIT || tops.length >= DINING_PART_LIMIT,
     error: Boolean(error || stock.error),
   };
+}
+
+// ─── Saved dining sets ───────────────────────────────────────────────────────
+
+/** Saved dining sets listed on the workspace; a showroom has tens, this is a safety bound. */
+export const DINING_SET_LIMIT = 200;
+
+export interface DiningSet {
+  id: string;
+  name: string;
+  /** Part names by slot; null when the set has no part in that slot. */
+  topName: string | null;
+  baseName: string | null;
+  /** Σ part prices; null when hidden from this role or a part is unpriced. */
+  price: number | null;
+  /** "3 sets available"; null when stock is hidden from this role. */
+  available: string | null;
+  unavailable: boolean;
+  limit: string | null;
+  inactivePart: boolean;
+}
+
+/** Active dining sets with derived price and availability: one list query + one batched parts read. */
+export async function listDiningSets(
+  supabase: Client,
+  role: string | null | undefined,
+): Promise<{ sets: DiningSet[]; error: boolean }> {
+  const { data, error } = await supabase
+    .from("products")
+    .select("id, name")
+    .eq("kind", "set")
+    .eq("set_template", "dining")
+    .eq("active", true)
+    .order("name")
+    .limit(DINING_SET_LIMIT);
+  if (error) console.error("dining sets read failed", error);
+  const rows = data ?? [];
+  const { bySet, error: partsError } = await getSetParts(
+    supabase,
+    role,
+    rows.map((r) => r.id),
+  );
+
+  const sets = rows.map((r): DiningSet => {
+    const parts = bySet.get(r.id) ?? [];
+    const { pricing, availability } = summarizeSet(parts);
+    return {
+      id: r.id,
+      name: r.name,
+      topName: parts.find((p) => p.role === "top")?.name ?? null,
+      baseName: parts.find((p) => p.role === "base")?.name ?? null,
+      price: pricing.total,
+      available: setsAvailableText(availability.sets),
+      unavailable: availability.sets === 0,
+      limit: limitText(availability, parts.length),
+      inactivePart: parts.some((p) => !p.active),
+    };
+  });
+  return { sets, error: Boolean(error || partsError) };
 }

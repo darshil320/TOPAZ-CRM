@@ -50,6 +50,7 @@ export default function DiningWorkspace({ bases, tops, showPrices, canQuote, add
         top={top}
         showPrices={showPrices}
         canQuote={canQuote}
+        canSaveSet={addBaseHref !== null}
         onClear={() => {
           setBaseId(null);
           setTopId(null);

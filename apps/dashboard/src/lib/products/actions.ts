@@ -12,7 +12,8 @@ import { apiCall } from "@/lib/apiFetch";
 import { getCurrentSalesperson } from "@/lib/auth";
 import { canManageProducts, canRemove } from "@/lib/roles";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { PRODUCT_KINDS, STOCK_STATUSES, type ProductInput } from "./types";
+import { MAX_SET_PARTS, validateSetInput } from "./sets";
+import { PRODUCT_KINDS, SET_TEMPLATE_IDS, STOCK_STATUSES, isDiningComponent, type ProductInput } from "./types";
 
 const LIST_PATH = "/dashboard/products";
 
@@ -34,6 +35,17 @@ const SKU_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,39}$/;
 const ProductInputSchema = z
   .object({
     kind: z.enum(PRODUCT_KINDS),
+    set_template: z.enum(SET_TEMPLATE_IDS).nullable(),
+    components: z
+      .array(
+        z.object({
+          // "" = a slot left unchosen; validateSetInput names which one.
+          child_id: z.union([z.literal(""), z.string().uuid("Choose a valid product for each part")]),
+          role: z.string().trim(),
+          quantity: z.string().trim(),
+        }),
+      )
+      .max(MAX_SET_PARTS + 1, `A set can have at most ${MAX_SET_PARTS} parts`),
     sku: z
       .string()
       .trim()
@@ -61,7 +73,7 @@ const ProductInputSchema = z
     stock_status: z.enum(STOCK_STATUSES),
     stock: z.record(z.string().uuid(), quantity),
   })
-  .refine((v) => v.kind === "standard" || v.sku !== null, {
+  .refine((v) => !isDiningComponent(v.kind) || v.sku !== null, {
     message: "A dining base or top needs a SKU / product code",
     path: ["sku"],
   });
@@ -75,6 +87,21 @@ const LoadedStockSchema = z.record(z.string().uuid(), quantity);
 
 const toLines = (stock: Record<string, number>) =>
   Object.entries(stock).map(([location_id, qty]) => ({ location_id, quantity: qty }));
+
+/**
+ * A set owns no price and no stock — both are derived from its parts — so none is sent;
+ * `components` is the whole part list, in display order. The QR code is never part of a
+ * request: the API keeps it on every save.
+ */
+function setBody(fields: Record<string, unknown>, components: { child_id: string; role: string; quantity: string }[]) {
+  return {
+    ...fields,
+    base_price: null,
+    stock: [],
+    stock_loaded: null,
+    components: components.map((c) => ({ child_id: c.child_id, role: c.role, quantity: Number(c.quantity) })),
+  };
+}
 
 /**
  * Create (id = null) or fully replace (id) a product and its stock. On edit,
@@ -93,12 +120,18 @@ export async function saveProduct(
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the form" };
   const loaded = loadedStock ? LoadedStockSchema.safeParse(loadedStock) : null;
   if (loaded && !loaded.success) return { error: "Reload the page and try again" };
-  const { stock, ...fields } = parsed.data;
-  const body = {
-    ...fields,
-    stock: toLines(stock),
-    ...(loaded?.success ? { stock_loaded: toLines(loaded.data) } : {}),
-  };
+  const { stock, components, set_template, ...fields } = parsed.data;
+  const setProblem = validateSetInput({ kind: fields.kind, set_template, components }, id);
+  if (setProblem) return { error: setProblem };
+
+  const body =
+    fields.kind === "set"
+      ? setBody({ ...fields, set_template }, components)
+      : {
+          ...fields,
+          stock: toLines(stock),
+          ...(loaded?.success ? { stock_loaded: toLines(loaded.data) } : {}),
+        };
 
   const result = id
     ? await apiCall<{ id: string; qr_code: string; url: string }>(`/api/products/${id}`, { method: "PUT", body })

@@ -5,11 +5,15 @@ import { getCurrentSalesperson } from "@/lib/auth";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getStaffProduct } from "@/lib/products/reads";
 import { loadPublicProduct, type PublicProduct } from "@/lib/products/publicRead";
+import { getStaffSetExtras, type StaffSetExtras } from "@/lib/products/setReads";
 import { normalizeProductCode } from "@/lib/scan/productCode";
 import type { StaffProduct } from "@/lib/products/types";
 import ProductPhotos from "@/components/products/ProductPhotos";
 import ProductSpecs from "@/components/products/ProductSpecs";
+import PublicParts from "@/components/products/PublicParts";
+import SetPartsSection from "@/components/products/SetPartsSection";
 import StaffProductPanel from "@/components/products/StaffProductPanel";
+import UsedInSets from "@/components/products/UsedInSets";
 
 /**
  * What a product QR sticker opens. ONE URL, two audiences:
@@ -49,7 +53,12 @@ export default async function ProductTagPage({ params, searchParams }: Props) {
   if (sp) {
     const supabase = await createServerSupabaseClient();
     const product = code ? await getStaffProduct(supabase, sp.role, { code }) : null;
-    return <StaffShell>{product ? <StaffView product={product} /> : <Missing code={code ?? raw} staff />}</StaffShell>;
+    const extras = product ? await getStaffSetExtras(supabase, sp.role, product) : null;
+    return (
+      <StaffShell>
+        {product && extras ? <StaffView product={product} extras={extras} /> : <Missing code={code ?? raw} staff />}
+      </StaffShell>
+    );
   }
 
   if (!code) return <PublicShell><Missing code={raw} /></PublicShell>;
@@ -96,6 +105,7 @@ function PublicView({ product }: { product: PublicProduct }) {
         <h1 className="text-title text-t1">{product.name}</h1>
         <ProductSpecs product={product} />
       </div>
+      <PublicParts parts={product.parts} />
       <p className="pb-4 text-center text-caption text-t3">
         Ask any Topaz team member for pricing and availability.
       </p>
@@ -117,7 +127,7 @@ function StaffShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function StaffView({ product }: { product: StaffProduct }) {
+function StaffView({ product, extras }: { product: StaffProduct; extras: StaffSetExtras }) {
   return (
     <>
       <ProductPhotos photos={product.photos} alt={product.name} />
@@ -132,6 +142,15 @@ function StaffView({ product }: { product: StaffProduct }) {
       </div>
       <StaffProductPanel product={product} />
       <ProductSpecs product={product} />
+      {extras.view && (
+        <SetPartsSection
+          template={product.set_template}
+          parts={extras.view.parts}
+          thumbs={extras.view.thumbs}
+          incomplete={extras.view.error}
+        />
+      )}
+      <UsedInSets sets={extras.usedIn} />
     </>
   );
 }

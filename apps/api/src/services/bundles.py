@@ -7,7 +7,7 @@ production board, deliveries) keeps working per part. This module is the only pl
 that knows the pairing rules, in three layers:
 
   validate_structure  the two lines belong together (no DB needed)
-  validate_kinds      each line's catalog product is the right KIND of part
+  validate_kinds      each line's catalog product exists and is not a set
   normalize_order     base then top, adjacent, at the combo's first position
   group_rows          documents: fold the two persisted lines back into one table row
 """
@@ -56,8 +56,13 @@ def validate_structure(items: Sequence[Any]) -> None:
 
 
 def validate_kinds(items: Sequence[Any], kinds: Mapping[UUID, str]) -> None:
-    """Raise BundleError unless each bundle line's product is the right kind of part.
-    `kinds` maps product id → products.kind for (at least) the bundle lines' products."""
+    """Raise BundleError unless each bundle line's product exists and is not a set.
+    `kinds` maps product id → products.kind for (at least) the bundle lines' products.
+
+    Since 0057 a combo's base and top may be ANY catalog product — a dining set picks
+    its parts from the whole catalog — so the product's kind no longer has to equal the
+    role. A set is the one thing refused: it is not a physical part, it has no price of
+    its own, and quoting it means quoting its parts."""
     for it in items:
         if it.bundle_id is None:
             continue
@@ -65,9 +70,9 @@ def validate_kinds(items: Sequence[Any], kinds: Mapping[UUID, str]) -> None:
         if kind is None:
             raise BundleError(f"The {ROLE_LABEL[it.bundle_role]} product no longer exists"
                               " — refresh the catalog and choose it again")
-        if kind != it.bundle_role:
-            raise BundleError(f"The {ROLE_LABEL[it.bundle_role]} line must be a product"
-                              f" marked as a {ROLE_LABEL[it.bundle_role]}")
+        if kind == "set":
+            raise BundleError(f"The {ROLE_LABEL[it.bundle_role]} line is a set — quote the"
+                              " set's own parts (a Dining Table needs a base and a top product)")
 
 
 def normalize_order(items: Sequence[Any]) -> list[Any]:

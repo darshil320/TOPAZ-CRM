@@ -86,14 +86,22 @@ def test_an_unknown_role_is_refused():
 
 # ─── product kinds ────────────────────────────────────────────────────────────
 
-def test_kinds_must_match_roles():
+def test_any_non_set_product_may_be_a_part_of_a_combo():
+    """0057: a combo's parts come from the whole catalog (a dining set may use any
+    existing product as its top or base), so kind no longer has to equal the role."""
     base_id, top_id = uuid4(), uuid4()
     items = _combo(base_id=base_id, top_id=top_id)
-    bundles.validate_kinds(items, {base_id: "dining_base", top_id: "dining_top"})
-    with pytest.raises(BundleError, match="Dining Base"):
-        bundles.validate_kinds(items, {base_id: "dining_top", top_id: "dining_top"})
-    with pytest.raises(BundleError, match="Dining Top"):
-        bundles.validate_kinds(items, {base_id: "dining_base", top_id: "standard"})
+    for kinds in ({base_id: "dining_base", top_id: "dining_top"},
+                  {base_id: "standard", top_id: "standard"},
+                  {base_id: "dining_top", top_id: "dining_base"}):
+        bundles.validate_kinds(items, kinds)
+
+
+def test_a_set_cannot_be_a_part_of_a_combo():
+    base_id, top_id = uuid4(), uuid4()
+    with pytest.raises(BundleError, match="Dining Top.*set"):
+        bundles.validate_kinds(_combo(base_id=base_id, top_id=top_id),
+                               {base_id: "standard", top_id: "set"})
 
 
 def test_an_unknown_product_is_refused():

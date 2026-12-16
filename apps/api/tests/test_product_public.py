@@ -23,7 +23,7 @@ from src.repositories import product_repo
 from src.services import storage
 
 FORBIDDEN = ("photos", "photo_keys", "base_price", "gst_rate", "hsn", "price", "gst", "stock", "location",
-             "quantity", "stock_status", "qr_code_id", "id")
+             "stock_status", "qr_code_id", "id", "sku", "kind", "set_template", "child_id")
 
 LEAKY_ROW = {
     "code": "7K3M9QXA",
@@ -47,7 +47,7 @@ LEAKY_ROW = {
 
 @pytest.fixture
 def wired(monkeypatch):
-    state = {"row": dict(LEAKY_ROW), "repo_calls": [], "sign_fails": False}
+    state = {"row": dict(LEAKY_ROW), "repo_calls": [], "sign_fails": False, "parts": [], "part_calls": []}
 
     @asynccontextmanager
     async def _session():
@@ -57,6 +57,10 @@ def wired(monkeypatch):
         state["repo_calls"].append(code)
         return state["row"]
 
+    async def _get_parts(session, code):
+        state["part_calls"].append(code)
+        return state["parts"]
+
     async def _sign(bucket, keys, expires_in):
         if state["sign_fails"]:
             raise storage.StorageError("storage down")
@@ -64,6 +68,7 @@ def wired(monkeypatch):
 
     monkeypatch.setattr(public_products, "get_api_session", _session)
     monkeypatch.setattr(product_repo, "get_public_by_code", _get_public)
+    monkeypatch.setattr(product_repo, "get_public_parts", _get_parts)
     monkeypatch.setattr(storage, "signed_urls_async", _sign)
     return state
 
@@ -97,8 +102,20 @@ def test_public_sql_only_serves_active_products():
 
 def test_response_model_is_exactly_the_allowlist():
     fields = set(public_products.PublicProduct.model_fields)
-    assert fields == {"code", *product_repo.PUBLIC_COLUMNS}
+    assert fields == {"code", "parts", *product_repo.PUBLIC_COLUMNS}
     assert not fields & set(FORBIDDEN)
+
+
+def test_quantity_belongs_to_parts_only_never_to_the_product():
+    assert "quantity" not in public_products.PublicProduct.model_fields
+
+
+def test_a_part_is_exactly_the_allowlist_plus_role_and_quantity():
+    fields = set(public_products.PublicPart.model_fields)
+    assert fields == {"role", "quantity", *product_repo.PUBLIC_COLUMNS}
+    assert not fields & set(FORBIDDEN)
+    with pytest.raises(ValueError):
+        public_products.PublicPart(role="top", quantity=1, name="X", base_price=1)
 
 
 def test_response_model_refuses_extra_fields():
@@ -159,3 +176,61 @@ def test_unknown_or_inactive_code_is_the_same_404(wired, client):
     resp = client.get("/api/public/products/7K3M9QXA")
     assert resp.status_code == 404
     assert resp.json() == {"detail": "Product not found"}
+
+
+# ─── product sets (0057): customers see the parts' details — never their prices ─────────
+
+LEAKY_PART = {
+    "role": "top", "quantity": 1, "name": "Marble Top", "category": "Dining",
+    "description": "Italian marble", "sizes": None, "dimensions": "180 x 90 cm",
+    "material": "Marble", "finish": "Polished",
+    # A future bug that joined price/stock/SKU onto the part — none may reach the customer.
+    "base_price": 35000, "gst_rate": 18, "hsn": "6802", "sku": "DT-9", "stock_status": "in_stock",
+    "child_id": "60000000-0000-0000-0000-000000000002", "photo_keys": ["product/p2/m2.jpg"],
+}
+
+
+def test_a_set_lists_its_parts_with_details_only(wired, client):
+    wired["parts"] = [dict(LEAKY_PART), {**LEAKY_PART, "role": "base", "name": "Oslo Base", "quantity": 1}]
+    resp = client.get("/api/public/products/7K3M9QXA")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [(p["role"], p["name"]) for p in body["parts"]] == [("top", "Marble Top"), ("base", "Oslo Base")]
+    assert body["parts"][0]["dimensions"] == "180 x 90 cm" and body["parts"][0]["material"] == "Marble"
+    assert not _keys(body) & set(FORBIDDEN)
+    for secret in ("35000", "6802", "DT-9", "product/p2", "60000000"):
+        assert secret not in resp.text
+
+
+def test_a_plain_product_has_an_empty_parts_list(wired, client):
+    assert client.get("/api/public/products/7K3M9QXA").json()["parts"] == []
+
+
+def test_the_parts_lookup_uses_the_canonical_code(wired, client):
+    client.get("/api/public/products/7k3m-9qxa")
+    assert wired["part_calls"] == ["7K3M9QXA"]
+
+
+def test_an_unknown_code_never_looks_up_parts(wired, client):
+    wired["row"] = None
+    assert client.get("/api/public/products/7K3M9QXA").status_code == 404
+    assert wired["part_calls"] == []
+
+
+@pytest.mark.parametrize("token", ["base_price", "gst_rate", "hsn", "sku", "product_stock", "stock_locations",
+                                   "media", "storage_key", "thumb_key", "stock_status"])
+def test_public_parts_sql_never_reads_a_forbidden_column(token):
+    assert token not in product_repo.PUBLIC_PARTS_SQL
+
+
+def test_public_parts_sql_only_serves_active_sets_and_active_parts():
+    sql = product_repo.PUBLIC_PARTS_SQL
+    assert "p.active = true" in sql and "c.active = true" in sql
+
+
+def test_every_404_is_a_fresh_exception():
+    """A module-level HTTPException re-raised on each miss accumulates traceback frames
+    (and their locals) forever on an unauthenticated route."""
+    first, second = public_products._not_found(), public_products._not_found()
+    assert first is not second
+    assert first.status_code == 404 and first.detail == "Product not found"

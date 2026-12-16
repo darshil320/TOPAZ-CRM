@@ -4,9 +4,10 @@ import { Plus } from "lucide-react";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getCurrentSalesperson } from "@/lib/auth";
 import { canCreateQuote, canManageProducts, canViewPrices, canViewStock } from "@/lib/roles";
-import { listDiningParts } from "@/lib/products/dining";
+import { listDiningParts, listDiningSets } from "@/lib/products/dining";
 import PageHeader from "@/components/ui/PageHeader";
 import { buttonVariants } from "@/components/ui/Button";
+import DiningSets from "./DiningSets";
 import DiningWorkspace from "./DiningWorkspace";
 
 const ADD_BASE = "/dashboard/products/new?kind=dining_base";
@@ -18,7 +19,10 @@ export default async function DiningPage() {
   if (!canViewStock(sp.role)) redirect("/dashboard");
 
   const supabase = await createServerSupabaseClient();
-  const { bases, tops, capped, error } = await listDiningParts(supabase, sp.role);
+  const [{ bases, tops, capped, error }, savedSets] = await Promise.all([
+    listDiningParts(supabase, sp.role),
+    listDiningSets(supabase, sp.role),
+  ]);
   const manage = canManageProducts(sp.role);
 
   return (
@@ -40,7 +44,7 @@ export default async function DiningPage() {
         )}
       </div>
 
-      {error && (
+      {(error || savedSets.error) && (
         <div className="rounded-md border border-warn/20 bg-warnS px-4 py-3 text-caption font-semibold text-warn">
           Some dining data did not load — stock or prices may be incomplete. Refresh to retry.
         </div>
@@ -59,6 +63,8 @@ export default async function DiningPage() {
         addBaseHref={manage ? ADD_BASE : null}
         addTopHref={manage ? ADD_TOP : null}
       />
+
+      <DiningSets sets={savedSets.sets} />
     </div>
   );
 }

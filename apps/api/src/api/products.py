@@ -14,6 +14,7 @@ Deactivation stays on the existing dashboard action (NO_REMOVAL applies there).
 
 import logging
 import re
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
@@ -25,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from ..config import get_settings
 from ..database import get_api_session
 from ..repositories import audit_repo, product_repo
-from ..services import product_codes, qr_stickers, roles, stock_ledger, storage
+from ..services import product_codes, product_sets, qr_stickers, roles, stock_ledger, storage
 from . import authz
 from .deps import get_caller_uid, require_dashboard_key
 
@@ -33,7 +34,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/products", dependencies=[Depends(require_dashboard_key)])
 
 StockStatus = Literal["in_stock", "low_stock", "out_of_stock", "made_to_order"]
-ProductKind = Literal["standard", "dining_base", "dining_top"]
+ProductKind = Literal["standard", "dining_base", "dining_top", "set"]
+_DINING_PART_KINDS = ("dining_base", "dining_top")
+_SET_STOCK_NOTE = "Converted to a set — a set has no stock of its own"
 
 # Mirrors products_sku_format (0056): printable, no spaces, no quoting hazards.
 _SKU_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,39}$")
@@ -45,15 +48,33 @@ class StockLine(BaseModel):
     quantity: int = Field(ge=0, le=100_000)
 
 
+class ComponentIn(BaseModel):
+    """One part of a set: any existing non-set product, with a role and a quantity."""
+
+    child_id: UUID
+    role: str = Field(min_length=1, max_length=product_sets.MAX_ROLE_LENGTH)
+    quantity: int = Field(default=1, ge=1, le=product_sets.MAX_QUANTITY)
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _strip_role(cls, v):
+        return v.strip() if isinstance(v, str) else v
+
+
 class ProductSave(BaseModel):
     """The whole editable record. A full replace (PUT semantics) on purpose: the
     mobile form always sends every field, so "omitted" vs "cleared" never arises."""
 
     name: str = Field(min_length=1, max_length=200)
     # "standard" is everything sold as one piece; the two dining kinds are the halves of
-    # a dining table, each with its own SKU, price and stock (0056).
+    # a dining table, each with its own SKU, price and stock (0056); "set" is a parent
+    # product made of other products (0057) — no price or stock of its own.
     kind: ProductKind = "standard"
     sku: str | None = Field(default=None, max_length=40)
+    # Sets only. The template names the shape ('dining' = a top and a base; None = any
+    # parts). `components` is the WHOLE parts list; omitted on an edit = keep the parts.
+    set_template: str | None = Field(default=None, max_length=31)
+    components: list[ComponentIn] | None = Field(default=None, max_length=product_sets.MAX_PARTS)
     category: str | None = Field(default=None, max_length=80)
     description: str | None = Field(default=None, max_length=4000)
     sizes: str | None = Field(default=None, max_length=300)
@@ -75,7 +96,8 @@ class ProductSave(BaseModel):
     stock_note: str | None = Field(default=None, max_length=200)
 
     @field_validator("name", "category", "description", "sizes", "dimensions",
-                     "material", "finish", "hsn", "unit", "sku", "stock_note", mode="before")
+                     "material", "finish", "hsn", "unit", "sku", "stock_note", "set_template",
+                     mode="before")
     @classmethod
     def _strip(cls, v):
         if isinstance(v, str):
@@ -95,8 +117,15 @@ class ProductSave(BaseModel):
 
     @model_validator(mode="after")
     def _component_needs_sku(self):
-        if self.kind != "standard" and self.sku is None:
+        if self.kind in _DINING_PART_KINDS and self.sku is None:
             raise ValueError("A dining base or top needs a product code (SKU)")
+        return self
+
+    @model_validator(mode="after")
+    def _set_shape(self):
+        if self.kind != product_sets.SET and self.components is not None:
+            raise ValueError("A product that is not a set cannot have parts — only a set can")
+        product_sets.check_template(self.kind, self.set_template)
         return self
 
     @model_validator(mode="after")
@@ -120,13 +149,30 @@ class ProductSave(BaseModel):
         fields = self.product_fields()
         if self.kind == "standard":
             return fields
+        if self.kind == product_sets.SET:       # no price and no stock of its own
+            return {**fields, "base_price": None, "stock_status": "in_stock"}
         total = stock_ledger.total_after(before, self.quantities())
         threshold = get_settings().DINING_LOW_STOCK_THRESHOLD
         return {**fields, "stock_status": stock_ledger.derive_stock_status(
             total, self.stock_status, low_threshold=threshold)}
 
     def quantities(self) -> dict[str, int]:
+        if self.kind == product_sets.SET:
+            return {}
         return {str(line.location_id): line.quantity for line in self.stock}
+
+    def target_quantities(self, before: dict[str, int]) -> dict[str, int]:
+        """What stock should be after this save. A set holds none, so converting a
+        stocked product to a set zeroes its counts (through the ledger, not silently)."""
+        if self.kind == product_sets.SET:
+            return {loc: 0 for loc, qty in before.items() if qty}
+        return self.quantities()
+
+    def ledger_note(self) -> str | None:
+        return self.stock_note or (_SET_STOCK_NOTE if self.kind == product_sets.SET else None)
+
+    def parts(self) -> list[product_sets.Part]:
+        return [product_sets.Part(c.child_id, c.role, c.quantity) for c in self.components or []]
 
 
 class StickerRequest(BaseModel):
@@ -173,10 +219,88 @@ def _carry_identity(body: ProductSave, existing: dict) -> ProductSave:
     """A full-replace PUT whose `kind`/`sku` were never sent (an old browser tab or a
     cached mobile form from before 0056) must not read as "standard, no SKU" — that
     would quietly drop a dining part out of the picker and break every draft quote that
-    uses it. Absent means unchanged; an explicit value always wins."""
+    uses it, or demote a set. Absent means unchanged; an explicit value always wins.
+    A set's template follows its kind: carried while it stays a set, cleared otherwise."""
     sent = body.model_fields_set
     carried = {k: existing[k] for k in ("kind", "sku") if k not in sent}
+    kind = carried.get("kind", body.kind)
+    if kind != product_sets.SET:
+        carried["set_template"] = None
+    elif "set_template" not in sent:
+        carried["set_template"] = existing.get("set_template")
     return body.model_copy(update=carried) if carried else body
+
+
+@dataclass(frozen=True)
+class _PartsPlan:
+    """What a save does to a set's parts: drop them (kind leaves 'set'), write a new
+    list, or leave them alone. `before` feeds the audit entry."""
+
+    drop: bool = False
+    write: list[product_sets.Part] | None = None
+    before: list[dict] | None = None
+
+
+def _rows(parts: list[product_sets.Part]) -> list[dict]:
+    return [{"child_id": p.child_id, "role": p.role, "quantity": p.quantity} for p in parts]
+
+
+def _audit_rows(rows: list[dict]) -> list[dict]:
+    return [{**r, "child_id": str(r["child_id"])} for r in rows]
+
+
+async def _validated_parts(
+    session, template: str | None, parts: list[product_sets.Part], parent_id: UUID | None
+) -> list[product_sets.Part]:
+    """`parts` checked against the template AND the catalog — 422 with a plain sentence,
+    before any write."""
+    try:
+        cleaned = product_sets.validate_parts(template, parts, parent_id=parent_id)
+        kinds = await product_repo.kinds_by_id(session, [p.child_id for p in cleaned])
+        product_sets.validate_children(cleaned, kinds)
+    except product_sets.SetError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return cleaned
+
+
+async def _replace_parts(session, product_id: UUID, rows: list[dict]) -> None:
+    """Write a set's parts. A part deleted or turned into a set between validation and
+    this write trips an FK/trigger: that is the operator's stale view, not a server fault."""
+    try:
+        await product_repo.replace_components(session, product_id, rows)
+    except IntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A part of this set was changed or removed while you were saving —"
+                   " reload the page and try again",
+        ) from exc
+
+
+def _stored_parts(rows: list[dict]) -> list[product_sets.Part]:
+    return [product_sets.Part(r["child_id"], r["role"], r["quantity"]) for r in rows]
+
+
+async def _plan_parts(session, body: ProductSave, existing: dict, product_id: UUID) -> _PartsPlan:
+    was_set = existing["kind"] == product_sets.SET
+    if body.kind != product_sets.SET:
+        return _PartsPlan(drop=was_set,
+                          before=await product_repo.get_components(session, product_id) if was_set else None)
+    keep = was_set and body.components is None
+    if keep and body.set_template == existing.get("set_template"):
+        return _PartsPlan()                      # parts not sent, shape unchanged: keep them
+    if not was_set:
+        sets = await product_repo.parent_set_names(session, product_id)
+        if sets:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"This product is already a part of {', '.join(sets)} — remove it from"
+                       " there before turning it into a set itself")
+    before = await product_repo.get_components(session, product_id) if was_set else []
+    # A new template with the parts left as they were: those parts must fit the new shape
+    # (the DB does not enforce it), so they are checked like freshly sent ones.
+    wanted = _stored_parts(before) if keep else body.parts()
+    parts = await _validated_parts(session, body.set_template, wanted, product_id)
+    return _PartsPlan(write=None if _rows(parts) == before else parts, before=before)
 
 
 async def _check_kind_change(session, body: ProductSave, existing: dict, product_id: UUID) -> None:
@@ -196,12 +320,27 @@ def _qr_url(code: str) -> str:
     return product_codes.product_url(base, code)
 
 
+async def _write_stock(session, product_id: UUID, body: ProductSave, before: dict[str, int],
+                       *, actor_id: str, reason: str) -> dict[str, list[int]]:
+    """Apply the save's stock to product_stock and the ledger; returns the audit delta."""
+    after = body.target_quantities(before)
+    await product_repo.upsert_stock(session, product_id, after, actor_id=actor_id)
+    await product_repo.record_movements(
+        session, product_id,
+        stock_ledger.movement_rows(before, after, reason=reason, note=body.ledger_note()),
+        actor_id=actor_id,
+    )
+    return product_repo.stock_changes(before, after)
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_product(body: ProductSave, uid: str = Depends(get_caller_uid)) -> dict:
     async with get_api_session() as session:
         caller = await _manager(session, uid)
         await _check_locations(session, body)
         await _check_sku(session, body)
+        parts = (await _validated_parts(session, body.set_template, body.parts(), None)
+                 if body.kind == product_sets.SET else [])
         fields = body.fields_for_write({})
         try:
             created = await product_repo.create_product(session, fields)
@@ -209,21 +348,39 @@ async def create_product(body: ProductSave, uid: str = Depends(get_caller_uid)) 
             if _is_sku_violation(exc):
                 raise _sku_conflict(body.sku or "") from exc
             raise
-        await product_repo.upsert_stock(session, created["id"], body.quantities(),
-                                        actor_id=caller.salesperson_id)
-        await product_repo.record_movements(
-            session, created["id"],
-            stock_ledger.movement_rows({}, body.quantities(), reason="initial", note=body.stock_note),
-            actor_id=caller.salesperson_id,
-        )
+        stock = await _write_stock(session, created["id"], body, {},
+                                   actor_id=caller.salesperson_id, reason="initial")
+        payload = {**fields, "stock": stock}
+        if parts:
+            await _replace_parts(session, created["id"], _rows(parts))
+            payload["components"] = {"before": [], "after": _audit_rows(_rows(parts))}
         await audit_repo.record(
             session, entity="product", entity_id=created["id"], action="product_created",
-            actor=caller.salesperson_id,
-            payload={**fields, "stock": product_repo.stock_changes({}, body.quantities())},
+            actor=caller.salesperson_id, payload=payload,
         )
         await session.commit()
     code = created["qr_code"]
     return {"id": str(created["id"]), "qr_code": code, "url": _qr_url(code)}
+
+
+async def _apply_parts(session, product_id: UUID, plan: _PartsPlan) -> dict | None:
+    """Write the plan's parts change; returns its audit entry, or None if nothing moved."""
+    if plan.drop:
+        await _replace_parts(session, product_id, [])
+        return {"before": _audit_rows(plan.before or []), "after": []}
+    if plan.write is None:
+        return None
+    await _replace_parts(session, product_id, _rows(plan.write))
+    return {"before": _audit_rows(plan.before or []), "after": _audit_rows(_rows(plan.write))}
+
+
+async def _update_row(session, product_id: UUID, fields: dict, body: ProductSave) -> None:
+    try:
+        await product_repo.update_product(session, product_id, fields)
+    except IntegrityError as exc:
+        if _is_sku_violation(exc):
+            raise _sku_conflict(body.sku or "") from exc
+        raise
 
 
 @router.put("/{product_id}")
@@ -232,6 +389,9 @@ async def update_product(
 ) -> dict:
     async with get_api_session() as session:
         caller = await _manager(session, uid)
+        # Lock first, read second: `existing` decides what to drop and carry, so it must
+        # not be a snapshot taken before a concurrent save of this product committed.
+        await product_repo.lock_product(session, product_id)
         existing = await product_repo.get_product(session, product_id)
         if existing is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
@@ -239,7 +399,7 @@ async def update_product(
         await _check_locations(session, body)
         await _check_sku(session, body, exclude_id=product_id)
         await _check_kind_change(session, body, existing, product_id)
-        await product_repo.lock_product(session, product_id)
+        plan = await _plan_parts(session, body, existing, product_id)
         before = await product_repo.get_stock(session, product_id)
         loaded = body.loaded_quantities()
         if loaded is not None and product_repo.stale_locations(before, loaded):
@@ -249,30 +409,24 @@ async def update_product(
                        " reload the page and enter your change again",
             )
         fields = body.fields_for_write(before)
-        try:
-            await product_repo.update_product(session, product_id, fields)
-        except IntegrityError as exc:
-            if _is_sku_violation(exc):
-                raise _sku_conflict(body.sku or "") from exc
-            raise
-        await product_repo.upsert_stock(session, product_id, body.quantities(),
-                                        actor_id=caller.salesperson_id)
-        await product_repo.record_movements(
-            session, product_id,
-            stock_ledger.movement_rows(before, body.quantities(), reason="adjustment",
-                                       note=body.stock_note),
-            actor_id=caller.salesperson_id,
-        )
+        # The parts go BEFORE the kind leaves 'set' and arrive AFTER it becomes one — the
+        # database refuses both the other way round (0057 guards).
+        components = await _apply_parts(session, product_id, plan) if plan.drop else None
+        await _update_row(session, product_id, fields, body)
+        if not plan.drop:
+            components = await _apply_parts(session, product_id, plan)
+        stock_moves = await _write_stock(session, product_id, body, before,
+                                         actor_id=caller.salesperson_id, reason="adjustment")
         changed_fields = {k: v for k, v in fields.items() if existing.get(k) != v}
-        stock_moves = product_repo.stock_changes(before, body.quantities())
-        if changed_fields or stock_moves:
+        if changed_fields or stock_moves or components:
+            payload = {"fields": changed_fields, "stock": stock_moves}
             await audit_repo.record(
                 session, entity="product", entity_id=product_id, action="product_updated",
                 actor=caller.salesperson_id,
-                payload={"fields": changed_fields, "stock": stock_moves},
+                payload={**payload, "components": components} if components else payload,
             )
         await session.commit()
-    code = existing["qr_code"]
+    code = existing["qr_code"]      # never rewritten: the sticker on the shelf stays valid
     return {"id": str(product_id), "qr_code": code, "url": _qr_url(code)}
 
 

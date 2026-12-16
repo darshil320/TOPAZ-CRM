@@ -11,6 +11,7 @@ import { useMemo } from "react";
 import SearchableSelect, { type SelectOption } from "@/components/ui/SearchableSelect";
 import { formatINR } from "@/lib/format";
 import { BUNDLE_ROLE_LABEL, BUNDLE_TITLE, bundleTotals, type BundleRole } from "@/lib/bundles";
+import { PRODUCT_KIND_LABEL } from "@/lib/products/types";
 import { FIELD, LABEL } from "./fieldStyles";
 import type { LineDraft, ProductOption } from "./types";
 
@@ -20,18 +21,42 @@ interface Props {
   top: LineDraft;
   bases: ProductOption[];
   tops: ProductOption[];
+  /** The whole catalog: a part picked by a dining SET may not be a dining base/top by kind. */
+  catalog: ProductOption[];
   onSetProduct: (key: string, role: BundleRole, product: ProductOption | null) => void;
   onUpdate: (key: string, patch: Partial<LineDraft>) => void;
   onSetQty: (bundleId: string, qty: string) => void;
   onRemove: (bundleId: string) => void;
 }
 
+/**
+ * The choices for one slot: every product of the slot's kind, plus the product currently
+ * chosen even when its kind differs (a dining set may be made of ordinary products). It is
+ * looked up in the whole catalog, so it stays selectable instead of silently disappearing.
+ */
+function withCurrent(products: ProductOption[], currentId: string | null, catalog: ProductOption[]): ProductOption[] {
+  if (!currentId || products.some((p) => p.id === currentId)) return products;
+  const current = catalog.find((p) => p.id === currentId);
+  return current ? [current, ...products] : products;
+}
+
 /** Picker rows for one kind; a saved part that is no longer active stays selectable as itself. */
-function pickerOptions(products: ProductOption[], currentId: string | null, currentLabel: string): SelectOption[] {
+function pickerOptions(
+  products: ProductOption[],
+  role: BundleRole,
+  currentId: string | null,
+  currentLabel: string,
+): SelectOption[] {
   const rows: SelectOption[] = products.map((p) => ({
     id: p.id,
     label: p.name,
-    sublabel: [p.sku, p.dimensions, p.finish, p.base_price == null ? null : formatINR(p.base_price)]
+    sublabel: [
+      p.kind === role ? null : PRODUCT_KIND_LABEL[p.kind],
+      p.sku,
+      p.dimensions,
+      p.finish,
+      p.base_price == null ? null : formatINR(p.base_price),
+    ]
       .filter(Boolean)
       .join(" · "),
     keywords: [p.sku, p.material, p.finish, p.dimensions].filter(Boolean).join(" "),
@@ -42,16 +67,18 @@ function pickerOptions(products: ProductOption[], currentId: string | null, curr
   return rows;
 }
 
-export default function ComboLineCard({ index, base, top, bases, tops, onSetProduct, onUpdate, onSetQty, onRemove }: Props) {
+export default function ComboLineCard({ index, base, top, bases, tops, catalog, onSetProduct, onUpdate, onSetQty, onRemove }: Props) {
   const bundleId = base.bundle_id ?? "";
   // Keyed on the chosen product, not the line: typing a price must not rebuild a catalog-sized list.
+  const baseChoices = useMemo(() => withCurrent(bases, base.product_id, catalog), [bases, base.product_id, catalog]);
+  const topChoices = useMemo(() => withCurrent(tops, top.product_id, catalog), [tops, top.product_id, catalog]);
   const baseOptions = useMemo(
-    () => pickerOptions(bases, base.product_id, base.description),
-    [bases, base.product_id, base.description],
+    () => pickerOptions(baseChoices, "dining_base", base.product_id, base.description),
+    [baseChoices, base.product_id, base.description],
   );
   const topOptions = useMemo(
-    () => pickerOptions(tops, top.product_id, top.description),
-    [tops, top.product_id, top.description],
+    () => pickerOptions(topChoices, "dining_top", top.product_id, top.description),
+    [topChoices, top.product_id, top.description],
   );
   const qty = Number(base.qty) || 0;
   const totals = bundleTotals(
@@ -79,7 +106,7 @@ export default function ComboLineCard({ index, base, top, bases, tops, onSetProd
           role="dining_base"
           line={base}
           options={baseOptions}
-          products={bases}
+          products={baseChoices}
           emptyLabel="No dining bases in the catalog yet"
           onSetProduct={onSetProduct}
           onUpdate={onUpdate}
@@ -88,7 +115,7 @@ export default function ComboLineCard({ index, base, top, bases, tops, onSetProd
           role="dining_top"
           line={top}
           options={topOptions}
-          products={tops}
+          products={topChoices}
           emptyLabel="No dining tops in the catalog yet"
           onSetProduct={onSetProduct}
           onUpdate={onUpdate}

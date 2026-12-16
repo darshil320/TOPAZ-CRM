@@ -93,6 +93,13 @@ See [`docs/MONOREPO.md`](docs/MONOREPO.md) for the prototype→production reuse 
   order confirm vs delivery, reversal on cancel) and is a Change Request under SOW §11.
   There is also **no standalone invoice PDF** — `documents.kind='invoice_pdf'` is reserved
   but nothing renders it; "invoice" today is the order page's items card.
+- Product sets (0057): a set is a `products` row with `kind='set'` whose parts are rows in
+  `product_components` — any existing non-set product, no nesting. A set owns no price or
+  stock (price = sum of parts, availability = scarcest part, derived live). A product's QR
+  code never changes on edit or on conversion to a set (DB trigger + not an editable
+  column, both tested). Sets have no standalone stock, so nothing is deducted for them
+  either; quoting a dining set expands to the 0056 combo, a custom set to plain lines.
+  `0054` is still pending; when promoted it must be numbered **`0058`** (it also grants `set_template`).
 - Consent withdrawal has no UI/API path yet; the DB cascade trigger
   (`cascade_on_consent_withdrawal`) purges `face_embeddings` but the Storage face-crop
   files are not purged by any app code — finish this before go-live (DPDPA risk).

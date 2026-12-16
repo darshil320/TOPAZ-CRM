@@ -318,8 +318,8 @@ lists and the quote builder. Everything is additive and backward compatible.
 2. **Deploy the API** (`git pull && systemctl reload topaz`, then `smoke.sh`). Old dashboard
    builds keep working: `kind` defaults to `standard`, `sku` is optional for standard products.
 3. **Deploy the dashboard** (push to `main`).
-4. **`0054` (still pending) now also grants `kind, sku`** to `authenticated`, so it requires
-   0056 and must be promoted as **`0057_…`** (see its header + the pending README). Its test
+4. **`0054` (still pending) now also grants `kind, sku, set_template`** to `authenticated`, so
+   it requires 0056 + 0057 and must be promoted as **`0058_…`** (see its header + the pending README). Its test
    (`test_0054_every_non_price_column_stays_readable`) fails if a products column is ever
    missing from that grant. Promote it only per its own gate.
 
@@ -588,3 +588,29 @@ A (env) ──► B (migration) ──► C (WhatsApp live) ──► F (E2E) �
    └──► E (hardware bench ► on-site) ─┘
 ```
 A blocks everything. B, C, D can run same day. E is independent until F needs it. F needs C + D + E-bench. Go-live needs all.
+
+### Product sets (`0057`) — migration, then API, then dashboard
+
+A **set** is a parent product (`products.kind = 'set'`) made of other catalog products,
+listed in `product_components (parent_id, child_id, role, quantity, sort)`. A part is ANY
+existing non-set product (no nesting). `set_template` names the shape: `'dining'` = exactly a
+top and a base (quoted as the 0056 combo); `NULL` = a custom set of any parts (quoted as
+plain lines). A set has no price or stock of its own — price is the sum of its parts, and
+availability the scarcest part, derived live. Additive and backward compatible.
+
+1. **Push `0057_product_sets.sql`** first (the API writes `product_components`; the dashboard
+   selects `products.set_template`). Idempotent (proven by `test_the_migration_can_be_applied_twice`);
+   starts with `set lock_timeout = '3s'` — if it times out, run it again. It redefines
+   `products_guard_kind()` as a superset of 0056's rule and appends `set_template` to
+   `product_prices`. Existing products are untouched (`kind` stays `standard`).
+2. **Deploy the API**, then `smoke.sh`. Old dashboard builds keep working.
+3. **Deploy the dashboard** (push to `main`).
+
+Guarantees: **a product's QR code never changes** — not on edit, not when converted to a
+set (the DB trigger from 0053 refuses it; `qr_code` is not an editable column; both are
+tested). A product that is a part of a set cannot become a set, and a set with parts
+cannot change type until the parts are removed (the API drops them first when you change
+a set back to a standard product). Browsers can read `product_components` (staff) and
+write nothing; the public QR page shows each part's details only — never price, SKU,
+stock or photo. Converting a stocked product to a set zeroes its stock through the
+ledger. A combo line (quote/order) may now use any non-set product as its base or top.

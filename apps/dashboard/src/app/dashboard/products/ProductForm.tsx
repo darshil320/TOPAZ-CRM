@@ -9,15 +9,22 @@
  * Save returns its id — the admin photographs the piece while filling the form, as the
  * client asked, instead of saving first and coming back for photos.
  */
-import { useEffect, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import Button from "@/components/ui/Button";
 import { saveProduct, setProductCover } from "@/lib/products/actions";
 import { CATALOG_PHOTO, uploadImage } from "@/lib/media/uploadImage";
 import {
-  STOCK_STATUSES,
-  STOCK_STATUS_LABEL,
+  componentsForType,
+  isSet,
+  typeById,
+  typeOf,
+  validateSetInput,
+  type ProductTypeId,
+} from "@/lib/products/sets";
+import type { PartCandidate } from "@/lib/products/setReads";
+import {
   isDiningComponent,
   stockLevel,
   type ProductInput,
@@ -25,21 +32,21 @@ import {
   type StockLocation,
   type StockStatus,
 } from "@/lib/products/types";
-import KindPicker from "./KindPicker";
+import { Field, INPUT, Section } from "./formParts";
+import { PriceSection, StockSection } from "./ProductFormSections";
 import PendingPhotos, { toPending, type PendingPhoto } from "./PendingPhotos";
-import StockInputs from "./StockInputs";
+import SetPartsEditor from "./SetPartsEditor";
+import TypePicker from "./TypePicker";
 
 // Parallel photo uploads after Save. 3 saturates a phone uplink without starving it.
 const UPLOAD_CONCURRENCY = 3;
-const GST_SUGGESTIONS = ["0", "5", "12", "18", "28", "40"];
-const INPUT =
-  "w-full rounded-md border border-ln bg-sf2 px-3 py-2 text-ui text-t1 placeholder-t3 focus:border-acc focus:bg-sf focus:outline-none";
 
 /** Category a dining part is filed under unless the user typed their own. */
 const KIND_CATEGORY: Record<ProductKind, string> = {
   standard: "",
   dining_base: "Dining Base",
   dining_top: "Dining Top",
+  set: "",
 };
 
 function suggestedStatus(stock: Record<string, string>, current: StockStatus, kind: ProductKind): StockStatus {
@@ -57,12 +64,23 @@ export default function ProductForm({
   initial,
   locations,
   categories,
+  partCandidates,
+  candidatesCapped = false,
+  showPrices,
+  qrCode = null,
 }: {
   /** Null ⇒ create. */
   productId: string | null;
   initial: ProductInput;
   locations: StockLocation[];
   categories: string[];
+  /** Everything a part of a set can be (active, non-set). */
+  partCandidates: PartCandidate[];
+  candidatesCapped?: boolean;
+  /** Whether the caller's role may see prices (part prices + the set total). */
+  showPrices: boolean;
+  /** Edit only: the sticker code — shown read-only, it never changes. */
+  qrCode?: string | null;
 }) {
   const router = useRouter();
   const [form, setForm] = useState<ProductInput>(initial);
@@ -88,15 +106,27 @@ export default function ProductForm({
       return { ...prev, stock, stock_status };
     });
 
-  // Switching type files the part under its own category unless the user typed one.
-  const setKind = (kind: ProductKind) =>
+  // Switching type files the part under its own category unless the user typed one, and
+  // carries a set's chosen parts across layouts where that makes sense.
+  const setType = (type: ProductTypeId) =>
     setForm((prev) => {
+      const next = typeById(type);
       const untouched = prev.category === "" || prev.category === KIND_CATEGORY[prev.kind];
-      const stock_status = statusTouched ? prev.stock_status : suggestedStatus(prev.stock, prev.stock_status, kind);
-      return { ...prev, kind, category: untouched ? KIND_CATEGORY[kind] : prev.category, stock_status };
+      const stock_status = statusTouched ? prev.stock_status : suggestedStatus(prev.stock, prev.stock_status, next.kind);
+      return {
+        ...prev,
+        kind: next.kind,
+        set_template: next.set_template,
+        components: next.kind === "set" ? componentsForType(prev.components, prev.set_template, next.set_template) : [],
+        category: untouched ? KIND_CATEGORY[next.kind] : prev.category,
+        stock_status,
+      };
     });
 
   const isComponent = isDiningComponent(form.kind);
+  const isSetType = isSet(form.kind);
+  const type = typeOf(form.kind, form.set_template);
+  const originalType = typeOf(initial.kind, initial.set_template);
 
   const patchPhoto = (key: string, patch: Partial<PendingPhoto>) =>
     setPhotos((prev) => prev.map((p) => (p.key === key ? { ...p, ...patch } : p)));
@@ -133,6 +163,11 @@ export default function ProductForm({
 
   const submit = () => {
     setError(null);
+    const setProblem = validateSetInput(form, productId);
+    if (setProblem) {
+      setError(setProblem);
+      return;
+    }
     setPhase("saving");
     startTransition(async () => {
       // Edit: send the stock this form opened with, so a concurrent change is refused
@@ -173,8 +208,9 @@ export default function ProductForm({
         </Section>
       )}
 
-      <Section title="Type & code" note="A dining base and a dining top are stocked separately and combined on quotations">
-        <KindPicker value={form.kind} onChange={setKind} disabled={busy} />
+      <Section title="Type & code" note="Dining parts are stocked separately; a set is made of other products">
+        <TypePicker value={type} onChange={setType} disabled={busy} />
+        {productId && type !== originalType && <TypeChangeNote from={originalType} to={type} />}
         <Field label={isComponent ? "SKU / product code *" : "SKU / product code"}>
           <input
             className={`${INPUT} font-mono tabular-nums uppercase`}
@@ -188,10 +224,35 @@ export default function ProductForm({
           <span id="sku-hint" className="block text-meta text-t3">
             {isComponent
               ? "Unique. Printed on quotations and orders, so staff can tell similar parts apart."
-              : "Optional for standard products. Letters, digits and . _ / - only."}
+              : "Optional. Letters, digits and . _ / - only."}
           </span>
         </Field>
+        {productId && qrCode && (
+          <div className="rounded-md border border-ln bg-sf2 px-3 py-2">
+            <p className="text-label-sm uppercase text-t3">QR sticker</p>
+            <p className="font-mono text-ui font-semibold tabular-nums text-t1">{qrCode}</p>
+            <p className="text-meta text-t3">The QR code stays the same — printed stickers keep working.</p>
+          </div>
+        )}
       </Section>
+
+      {isSetType && (
+        <Section
+          title="Parts"
+          note={form.set_template ? "Pick any product for each part — price and stock come from the parts" : "Add the products that make up this set"}
+        >
+          <SetPartsEditor
+            template={form.set_template}
+            components={form.components}
+            candidates={partCandidates}
+            selfId={productId}
+            showPrices={showPrices}
+            capped={candidatesCapped}
+            disabled={busy}
+            onChange={(components) => set("components", components)}
+          />
+        </Section>
+      )}
 
       <Section title="Details">
         <Field label="Product name *">
@@ -227,56 +288,20 @@ export default function ProductForm({
         </div>
       </Section>
 
-      <Section title="Price & GST" note="Staff only — never shown to customers">
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Price (₹, excl. GST)">
-            <input className={`${INPUT} font-mono tabular-nums`} value={form.base_price} onChange={(e) => set("base_price", e.target.value)} inputMode="decimal" placeholder="42000" />
-          </Field>
-          <Field label="GST %">
-            <input className={`${INPUT} font-mono tabular-nums`} value={form.gst_rate} onChange={(e) => set("gst_rate", e.target.value)} inputMode="decimal" list="gst-rates" />
-            <datalist id="gst-rates">
-              {GST_SUGGESTIONS.map((r) => (
-                <option key={r} value={r} />
-              ))}
-            </datalist>
-          </Field>
-          <Field label="HSN">
-            <input className={`${INPUT} font-mono tabular-nums`} value={form.hsn} onChange={(e) => set("hsn", e.target.value)} inputMode="numeric" maxLength={8} />
-          </Field>
-          <Field label="Unit">
-            <input className={INPUT} value={form.unit} onChange={(e) => set("unit", e.target.value)} maxLength={20} />
-          </Field>
-        </div>
-      </Section>
-
-      <Section title="Stock" note="Staff only — locations are never shown to customers">
-        <StockInputs locations={locations} values={form.stock} onChange={setQty} disabled={busy} />
-        <Field label="Note for stock history (optional)">
-          <input
-            className={INPUT}
-            value={form.stock_note}
-            onChange={(e) => set("stock_note", e.target.value)}
-            placeholder="e.g. Received from vendor, recount"
-            maxLength={200}
-          />
-        </Field>
-        <Field label="Stock status">
-          <select
-            className={INPUT}
-            value={form.stock_status}
-            onChange={(e) => {
-              setStatusTouched(true);
-              set("stock_status", e.target.value as StockStatus);
-            }}
-          >
-            {STOCK_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {STOCK_STATUS_LABEL[s]}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </Section>
+      {!isSetType && <PriceSection form={form} set={set} />}
+      {!isSetType && (
+        <StockSection
+          form={form}
+          set={set}
+          locations={locations}
+          busy={busy}
+          onQty={setQty}
+          onStatus={(status) => {
+            setStatusTouched(true);
+            set("stock_status", status);
+          }}
+        />
+      )}
 
       <div>
         {error && <p className="mb-2 text-caption font-semibold text-warn">{error}</p>}
@@ -289,25 +314,15 @@ export default function ProductForm({
   );
 }
 
-function Section({ title, note, children }: { title?: string; note?: string; children: ReactNode }) {
-  return (
-    <section className="space-y-3 rounded-card border border-ln bg-sf p-4 shadow-sh">
-      {title && (
-        <div>
-          <h2 className="text-section text-t1">{title}</h2>
-          {note && <p className="text-meta text-t3">{note}</p>}
-        </div>
-      )}
-      {children}
-    </section>
-  );
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block space-y-1">
-      <span className="block text-caption font-semibold text-t2">{label}</span>
-      {children}
-    </label>
-  );
+/** What changing a saved product's type does to its price, stock and parts. */
+function TypeChangeNote({ from, to }: { from: ProductTypeId; to: ProductTypeId }) {
+  const toSet = to === "dining_set" || to === "custom_set";
+  const fromSet = from === "dining_set" || from === "custom_set";
+  const text =
+    toSet && !fromSet
+      ? "A set has no price or stock of its own — both come from its parts. Its current stock is set to 0 (kept in stock history). Pick the parts below."
+      : fromSet && !toSet
+        ? "This product will stop being a set and will need its own price and stock below."
+        : "The sticker, photos and history stay with this product.";
+  return <p className="rounded-md border border-ln bg-sf2 px-3 py-2 text-meta text-t2">{text}</p>;
 }

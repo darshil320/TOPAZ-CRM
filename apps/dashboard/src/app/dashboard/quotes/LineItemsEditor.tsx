@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { computeLineTotal } from "@/lib/gst";
 import { formatINR } from "@/lib/format";
 import { groupLines, type BundleRole } from "@/lib/bundles";
+import { isSet } from "@/lib/products/sets";
 import type { LineDraft, ProductOption } from "./types";
 
 import Button from "@/components/ui/Button";
@@ -22,6 +23,14 @@ interface Props {
   onSetComponent: (key: string, role: BundleRole, product: ProductOption | null) => void;
   onSetBundleQty: (bundleId: string, qty: string) => void;
   onRemoveBundle: (bundleId: string) => void;
+  /** An inline message for one line's catalog picker (e.g. a set that cannot be added). */
+  notice?: { key: string; message: string } | null;
+}
+
+/** "Royal Set (set · 2 parts)" / "Oslo Base (DB-101)" / "Sofa". */
+function optionLabel(p: ProductOption): string {
+  if (isSet(p.kind)) return `${p.name} (set · ${p.parts.length} part${p.parts.length === 1 ? "" : "s"})`;
+  return p.sku ? `${p.name} (${p.sku})` : p.name;
 }
 
 export default function LineItemsEditor({
@@ -35,6 +44,7 @@ export default function LineItemsEditor({
   onSetComponent,
   onSetBundleQty,
   onRemoveBundle,
+  notice = null,
 }: Props) {
   const groups = groupLines(lines);
   const bases = useMemo(() => products.filter((p) => p.kind === "dining_base"), [products]);
@@ -51,6 +61,7 @@ export default function LineItemsEditor({
               top={group.top}
               bases={bases}
               tops={tops}
+              catalog={products}
               onSetProduct={onSetComponent}
               onUpdate={onUpdate}
               onSetQty={onSetBundleQty}
@@ -88,10 +99,15 @@ export default function LineItemsEditor({
                   <option value="">Free text (no catalog product)</option>
                   {products.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.sku ? `${p.name} (${p.sku})` : p.name}
+                      {optionLabel(p)}
                     </option>
                   ))}
                 </select>
+                {notice?.key === line.key && (
+                  <p role="alert" className="mt-1 text-caption font-semibold text-warn">
+                    {notice.message}
+                  </p>
+                )}
               </div>
             )}
 

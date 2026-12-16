@@ -1,11 +1,19 @@
 /** Shared types for the quotations UI (Module 02). */
 import type { BundleRole } from "@/lib/bundles";
-import type { ProductKind } from "@/lib/products/types";
+import type { ProductKind, SetTemplate } from "@/lib/products/types";
 
 export interface CustomerOption {
   id: string;
   name: string | null;
   phone: string | null;
+}
+
+/** One part of a set option — resolved against the other options when the set is picked. */
+export interface SetPartRef {
+  child_id: string;
+  /** Dining: "top" | "base". Custom: the label the set's author typed. */
+  role: string;
+  quantity: number;
 }
 
 export interface ProductOption {
@@ -15,8 +23,13 @@ export interface ProductOption {
   gst_rate: number;
   base_price: number | null;
   unit: string | null;
-  /** 'dining_base' / 'dining_top' parts feed the combo card; 'standard' the plain picker (0056). */
+  /** 'dining_base' / 'dining_top' parts feed the combo card; 'standard' the plain picker (0056);
+   * 'set' expands into its parts when picked (0057). */
   kind: ProductKind;
+  /** Only for kind 'set'. Null for a custom set. */
+  set_template: SetTemplate | null;
+  /** The parts of a set, in display order. Empty for every other kind. */
+  parts: SetPartRef[];
   sku: string | null;
   dimensions: string | null;
   material: string | null;

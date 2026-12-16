@@ -8,6 +8,7 @@
 import Pill from "@/components/ui/Pill";
 import { formatINR } from "@/lib/format";
 import { round2 } from "@/lib/gst";
+import { isSet, typeLabel } from "@/lib/products/sets";
 import {
   PRODUCT_KIND_LABEL,
   STOCK_STATUS_TONE,
@@ -19,19 +20,23 @@ import {
 } from "@/lib/products/types";
 
 export default function StaffProductPanel({ product }: { product: StaffProduct }) {
-  const status = isStockStatus(product.stock_status) ? product.stock_status : null;
+  // A set has no price or stock of its own: both are derived from its parts and shown by
+  // SetPartsSection, so its own (empty) price/stock rows and status are not rendered.
+  const set = isSet(product.kind);
+  const status = !set && isStockStatus(product.stock_status) ? product.stock_status : null;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {status && <Pill tone={STOCK_STATUS_TONE[status]}>{stockStatusLabel(status)}</Pill>}
         {!product.active && <Pill tone="warn">Inactive</Pill>}
         {isDiningComponent(product.kind) && <Pill tone="neutral" dot={false}>{PRODUCT_KIND_LABEL[product.kind]}</Pill>}
+        {set && <Pill tone="neutral" dot={false}>{typeLabel(product.kind, product.set_template)}</Pill>}
         {product.sku && <span className="font-mono text-caption font-semibold tabular-nums text-t2">{product.sku}</span>}
         <span className="font-mono text-caption tabular-nums text-t3">#{product.code}</span>
       </div>
 
-      {product.price && <PriceBlock price={product.price} unit={product.unit} />}
-      {product.stock && <StockBlock product={product} />}
+      {!set && product.price && <PriceBlock price={product.price} unit={product.unit} />}
+      {!set && product.stock && <StockBlock product={product} />}
     </div>
   );
 }

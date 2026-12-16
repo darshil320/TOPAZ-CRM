@@ -4,7 +4,8 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { computeTotals, HOME_STATE } from "@/lib/gst";
 import { formatINR } from "@/lib/format";
-import { comboLines, validateBundles, withComponentProduct, type BundleRole } from "@/lib/bundles";
+import { comboLines, expandSetToLines, validateBundles, withComponentProduct, type BundleRole } from "@/lib/bundles";
+import { isSet } from "@/lib/products/sets";
 import { STATE_OPTIONS } from "./states";
 import { createQuote, updateQuote } from "./actions";
 import CustomerPicker from "./CustomerPicker";
@@ -107,6 +108,8 @@ export default function QuoteBuilder({
   const [notes, setNotes] = useState<string>(initial.notes);
   const [lines, setLines] = useState<LineDraft[]>(initial.lines);
   const [error, setError] = useState<string | null>(null);
+  // Why a picked set could not be added — shown under that line's catalog picker.
+  const [notice, setNotice] = useState<{ key: string; message: string } | null>(null);
 
   const nextKey = useRef(lines.length + 1);
 
@@ -148,7 +151,26 @@ export default function QuoteBuilder({
     );
   };
 
+  /** A set is not a line: picking one swaps this line for its parts (all, or none with a message). */
+  const applySet = (key: string, set: ProductOption) => {
+    const result = expandSetToLines(set, products, {
+      newKey: () => `l_${nextKey.current++}`,
+      newBundleId: () => crypto.randomUUID(),
+    });
+    if (!result.ok) {
+      setNotice({ key, message: result.error });
+      return;
+    }
+    setNotice(null);
+    setLines((prev) => prev.flatMap((l) => (l.key === key ? result.lines : [l])));
+  };
+
   const applyProduct = (key: string, product: ProductOption | null) => {
+    if (product && isSet(product.kind)) {
+      applySet(key, product);
+      return;
+    }
+    setNotice(null);
     if (!product) {
       updateLine(key, { product_id: null });
       return;
@@ -273,6 +295,7 @@ export default function QuoteBuilder({
           onSetComponent={setComponent}
           onSetBundleQty={setBundleQty}
           onRemoveBundle={removeBundle}
+          notice={notice}
         />
       </Card>
 

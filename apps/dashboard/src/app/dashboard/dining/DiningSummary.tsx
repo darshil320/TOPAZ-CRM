@@ -25,14 +25,18 @@ interface Props {
   top: DiningPart | null;
   showPrices: boolean;
   canQuote: boolean;
+  /** May save the pair as a set product (owner / admin / front desk). */
+  canSaveSet: boolean;
   onClear: () => void;
 }
 
-export default function DiningSummary({ base, top, showPrices, canQuote, onClear }: Props) {
+export default function DiningSummary({ base, top, showPrices, canQuote, canSaveSet, onClear }: Props) {
   const both = base !== null && top !== null;
   const priced = both && base.price !== null && top.price !== null;
   const combined = priced ? bundleTotals({ qty: 1, unitPrice: base.price ?? 0 }, { qty: 1, unitPrice: top.price ?? 0 }).perSet : null;
   const quoteHref = both ? `/dashboard/quotes/new?dbase=${base.id}&dtop=${top.id}` : null;
+  // The form validates both ids against the catalog, so a stale link only opens it half-filled.
+  const saveSetHref = both ? `/dashboard/products/new?kind=set&template=dining&top=${top.id}&base=${base.id}` : null;
 
   return (
     <Card className="space-y-3 lg:sticky lg:top-4">
@@ -68,6 +72,11 @@ export default function DiningSummary({ base, top, showPrices, canQuote, onClear
               Create quotation
             </Button>
           ))}
+        {canSaveSet && saveSetHref && (
+          <Link href={saveSetHref} className={buttonVariants({ variant: "secondary" })}>
+            Save as set
+          </Link>
+        )}
         {(base || top) && (
           <Button type="button" variant="secondary" onClick={onClear}>
             Clear

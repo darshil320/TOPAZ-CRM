@@ -1,13 +1,24 @@
 /** Form state for ProductForm — blank for create, prefilled for edit. Pure. */
-import { isProductKind, isStockStatus, type ProductInput, type ProductKind, type StaffProduct, type StockLocation } from "./types";
+import { blankComponents, componentsFromParts, typeById, type ProductTypeId, type SetPart } from "./sets";
+import { isStockStatus, type ProductInput, type SetPartInput, type StaffProduct, type StockLocation } from "./types";
+
+export { typeFromParams } from "./sets";
 
 const DEFAULT_HSN = "9403";
 const DEFAULT_GST = "18";
 const DEFAULT_UNIT = "nos";
 
-export function blankProductInput(locations: StockLocation[], kind: ProductKind = "standard"): ProductInput {
+/** A blank form of the given type. `components` pre-fills a set's parts (e.g. from the dining workspace). */
+export function blankProductInput(
+  locations: StockLocation[],
+  type: ProductTypeId = "standard",
+  components?: SetPartInput[],
+): ProductInput {
+  const { kind, set_template } = typeById(type);
   return {
     kind,
+    set_template,
+    components: kind === "set" ? (components ?? blankComponents(set_template)) : [],
     sku: "",
     name: "",
     category: "",
@@ -26,16 +37,17 @@ export function blankProductInput(locations: StockLocation[], kind: ProductKind 
   };
 }
 
-/** `?kind=` from the URL — anything unknown means a standard product. */
-export function kindFromParam(raw: string | string[] | undefined): ProductKind {
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  return isProductKind(value) ? value : "standard";
-}
-
-export function productInputFrom(product: StaffProduct, locations: StockLocation[]): ProductInput {
+/** `parts` are the saved parts of a set (lib/products/setReads.getSetParts); ignored otherwise. */
+export function productInputFrom(
+  product: StaffProduct,
+  locations: StockLocation[],
+  parts: readonly SetPart[] = [],
+): ProductInput {
   const byLocation = new Map((product.stock ?? []).map((s) => [s.location.id, s.quantity]));
   return {
     kind: product.kind,
+    set_template: product.kind === "set" ? product.set_template : null,
+    components: product.kind === "set" ? componentsFromParts(product.set_template, parts) : [],
     sku: product.sku ?? "",
     name: product.name,
     category: product.category ?? "",

@@ -9,7 +9,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/types";
 import { NO_MATCH_FILTER, ilikePattern } from "@/lib/search";
 import { normalizeProductCode } from "@/lib/scan/productCode";
-import { isProductKind, type ProductKind, type StockStatus } from "./types";
+import { templateOf, typeById, type ProductTypeId } from "./sets";
+import { isProductKind, type ProductKind, type SetTemplate, type StockStatus } from "./types";
 
 type Client = SupabaseClient<Database>;
 
@@ -21,7 +22,8 @@ export interface ProductListFilters {
   /** stock_locations.id — "has at least one piece here". */
   locationId: string | null;
   status: StockStatus | null;
-  kind: ProductKind | null;
+  /** One entry of the type picker — filters on kind (+ set_template for a set). */
+  type: ProductTypeId | null;
   show: ActiveFilter;
   from: number;
   to: number;
@@ -31,6 +33,7 @@ export interface ProductListRow {
   id: string;
   name: string;
   kind: ProductKind;
+  set_template: SetTemplate | null;
   sku: string | null;
   category: string | null;
   dimensions: string | null;
@@ -40,7 +43,7 @@ export interface ProductListRow {
   primary_media_id: string | null;
 }
 
-const LIST_COLUMNS = "id, name, kind, sku, category, dimensions, stock_status, qr_code, active, primary_media_id";
+const LIST_COLUMNS = "id, name, kind, set_template, sku, category, dimensions, stock_status, qr_code, active, primary_media_id";
 
 /** `or(...)` over name / SKU / category / description / sticker code for a search term. */
 export function productSearchFilter(term: string): string {
@@ -71,7 +74,12 @@ export async function listProducts(
   if (f.term) query = query.or(productSearchFilter(f.term));
   if (f.category) query = query.eq("category", f.category);
   if (f.status) query = query.eq("stock_status", f.status);
-  if (f.kind) query = query.eq("kind", f.kind);
+  if (f.type) {
+    const t = typeById(f.type);
+    query = query.eq("kind", t.kind);
+    // A set is dining or custom (no template); every other kind has no template to match.
+    if (t.kind === "set") query = t.set_template ? query.eq("set_template", t.set_template) : query.is("set_template", null);
+  }
   if (f.show !== "all") query = query.eq("active", f.show === "active");
 
   const { data, count, error } = await query.order("name").range(f.from, f.to);
@@ -80,6 +88,7 @@ export async function listProducts(
     id: r.id,
     name: r.name,
     kind: isProductKind(r.kind) ? r.kind : "standard",
+    set_template: r.kind === "set" ? templateOf(r.set_template) : null,
     sku: r.sku,
     category: r.category,
     dimensions: r.dimensions,

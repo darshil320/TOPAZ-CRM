@@ -5,6 +5,7 @@ import {
   availableSets,
   bundleTotals,
   comboLines,
+  expandSetToLines,
   groupLines,
   limitingPart,
   prefillComboLines,
@@ -134,4 +135,96 @@ test("sumMoney adds stored line totals without float drift", () => {
   assert.equal(sumMoney("25000.10", 35000.2), 60000.3);
   assert.equal(sumMoney(0.1, 0.2), 0.3);
   assert.equal(sumMoney(null, undefined, "x"), 0);
+});
+
+// ─── Sets → quote lines (0057) ───────────────────────────────────────────────
+
+const counter = () => {
+  let n = 0;
+  return { newKey: () => `k${++n}`, newBundleId: () => `bundle-${n}` };
+};
+const STD = (id: string, name: string, price: number | null) => ({
+  ...BASE, id, name, kind: "standard", sku: null, base_price: price, parts: [], set_template: null,
+});
+const SET = (set_template: "dining" | null, parts: { child_id: string; role: string; quantity: number }[]) => ({
+  ...BASE, id: "set-1", name: "Royal Set", kind: "set", sku: null, base_price: null, set_template, parts,
+});
+
+test("a dining set expands into one linked base + top, in base-then-top order", () => {
+  const set = SET("dining", [
+    { child_id: "p-top", role: "top", quantity: 1 },
+    { child_id: "p-base", role: "base", quantity: 1 },
+  ]);
+  const out = expandSetToLines(set as never, [BASE, TOP] as never, counter());
+  assert.ok(out.ok);
+  assert.equal(out.lines.length, 2);
+  const [base, top] = out.lines;
+  assert.equal(base.bundle_role, "dining_base");
+  assert.equal(top.bundle_role, "dining_top");
+  assert.equal(base.bundle_id, top.bundle_id);
+  assert.equal(base.product_id, "p-base");
+  assert.equal(top.unit_price, "35000");
+});
+
+test("a dining set whose parts are ordinary products still expands (kind is only a hint)", () => {
+  const set = SET("dining", [
+    { child_id: "s1", role: "top", quantity: 1 },
+    { child_id: "s2", role: "base", quantity: 1 },
+  ]);
+  const out = expandSetToLines(set as never, [STD("s1", "Glass", 9000), STD("s2", "Frame", 4000)] as never, counter());
+  assert.ok(out.ok);
+  assert.deepEqual(out.lines.map((l) => l.bundle_role), ["dining_base", "dining_top"]);
+});
+
+test("a custom set expands into one plain line per part with its quantity and price", () => {
+  const set = SET(null, [
+    { child_id: "s1", role: "Sofa", quantity: 1 },
+    { child_id: "s2", role: "Chair", quantity: 4 },
+  ]);
+  const out = expandSetToLines(set as never, [STD("s1", "3-seater", 40000), STD("s2", "Arm chair", 6500.5)] as never, counter());
+  assert.ok(out.ok);
+  assert.deepEqual(out.lines.map((l) => [l.description, l.qty, l.unit_price]), [
+    ["Royal Set — 3-seater", "1", "40000"],
+    ["Royal Set — Arm chair", "4", "6500.5"],
+  ]);
+  assert.ok(out.lines.every((l) => l.bundle_id === null && l.bundle_role === null));
+  assert.deepEqual(out.lines.map((l) => l.key), ["k1", "k2"]);
+  assert.deepEqual(out.lines.map((l) => l.product_id), ["s1", "s2"]);
+});
+
+test("expansion is all-or-nothing: missing, unpriced or absent parts give a message", () => {
+  const two = [
+    { child_id: "s1", role: "Sofa", quantity: 1 },
+    { child_id: "gone", role: "Chair", quantity: 2 },
+  ];
+  const missing = expandSetToLines(SET(null, two) as never, [STD("s1", "Sofa", 1)] as never, counter());
+  assert.ok(!missing.ok);
+  assert.match(missing.error, /Chair part is inactive or no longer in the catalog/);
+
+  const unpriced = expandSetToLines(SET(null, two) as never, [STD("s1", "Sofa", 1), STD("gone", "Chair", null)] as never, counter());
+  assert.ok(!unpriced.ok);
+  assert.match(unpriced.error, /"Chair" \(part of Royal Set\) has no price/);
+
+  const empty = expandSetToLines(SET("dining", []) as never, [] as never, counter());
+  assert.ok(!empty.ok);
+  assert.match(empty.error, /no parts yet/);
+
+  const noBase = SET("dining", [
+    { child_id: "p-top", role: "top", quantity: 1 },
+    { child_id: "p-top", role: "top", quantity: 1 },
+  ]);
+  const lopsided = expandSetToLines(noBase as never, [TOP] as never, counter());
+  assert.ok(!lopsided.ok);
+  assert.match(lopsided.error, /missing its top or its base/);
+});
+
+test("a dining set with a stray third part is refused instead of silently dropping it", () => {
+  const malformed = SET("dining", [
+    { child_id: "p-top", role: "top", quantity: 1 },
+    { child_id: "p-base", role: "base", quantity: 1 },
+    { child_id: "s1", role: "chair", quantity: 4 },
+  ]);
+  const out = expandSetToLines(malformed as never, [BASE, TOP, STD("s1", "Chair", 5000)] as never, counter());
+  assert.ok(!out.ok);
+  assert.match(out.error, /exactly one top and one base/);
 });

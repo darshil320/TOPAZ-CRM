@@ -17,7 +17,7 @@ test("stock level bands follow the low-stock threshold", () => {
 });
 
 test("product kinds are a closed set", () => {
-  for (const k of ["standard", "dining_base", "dining_top"]) assert.ok(isProductKind(k));
+  for (const k of ["standard", "dining_base", "dining_top", "set"]) assert.ok(isProductKind(k));
   for (const k of ["", "dining", "DINING_BASE", null, 3]) assert.ok(!isProductKind(k));
   assert.ok(isDiningComponent("dining_top"));
   assert.ok(!isDiningComponent("standard"));

@@ -5,15 +5,32 @@
 import type { PillTone } from "@/components/ui/Pill";
 import type { BundleRole } from "@/lib/bundles";
 
-/** 'standard' = every ordinary product; the two dining parts are sold as a pair (0056). */
-export const PRODUCT_KINDS = ["standard", "dining_base", "dining_top"] as const;
-export type ProductKind = "standard" | BundleRole;
+/**
+ * 'standard' = every ordinary product; the two dining parts are sold as a pair (0056);
+ * 'set' = a parent product made of other products (0057, lib/products/sets.ts).
+ */
+export const PRODUCT_KINDS = ["standard", "dining_base", "dining_top", "set"] as const;
+export type ProductKind = "standard" | BundleRole | "set";
 
 export const PRODUCT_KIND_LABEL: Record<ProductKind, string> = {
   standard: "Standard product",
   dining_base: "Dining base",
   dining_top: "Dining top",
+  set: "Set",
 };
+
+/** Set layouts the API knows (0057). A set with no template is a free-form "custom set". */
+export const SET_TEMPLATE_IDS = ["dining"] as const;
+export type SetTemplate = (typeof SET_TEMPLATE_IDS)[number];
+
+/** One part of a set as typed in the form: quantity stays a string until validated. */
+export interface SetPartInput {
+  /** products.id of the part; "" while unchosen. */
+  child_id: string;
+  /** Dining: "top" | "base". Custom: the label the user typed ("Sofa", "Left chair"). */
+  role: string;
+  quantity: string;
+}
 
 export function isProductKind(value: unknown): value is ProductKind {
   return typeof value === "string" && (PRODUCT_KINDS as readonly string[]).includes(value);
@@ -92,6 +109,8 @@ export interface StaffProduct {
   id: string;
   code: string;
   kind: ProductKind;
+  /** Only for kind 'set' (0057); null for a custom set and for every other kind. */
+  set_template: SetTemplate | null;
   sku: string | null;
   name: string;
   category: string | null;
@@ -114,6 +133,10 @@ export interface StaffProduct {
 /** The editable record the form sends to the API (api/products.py ProductSave). */
 export interface ProductInput {
   kind: ProductKind;
+  /** Only meaningful for kind 'set'; null for a custom set and for every other kind. */
+  set_template: SetTemplate | null;
+  /** The parts of a set, in display order. Always empty for a non-set product. */
+  components: SetPartInput[];
   /** Product code; required (and upper-cased by the API) for dining parts. */
   sku: string;
   name: string;

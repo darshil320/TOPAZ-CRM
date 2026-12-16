@@ -10,7 +10,7 @@
  * Money here is DISPLAY ONLY (the API recomputes totals). Sums are done in integer
  * paise so the three figures shown — base, top, combined — always add up exactly.
  */
-import type { LineDraft, ProductOption } from "@/app/dashboard/quotes/types";
+import type { LineDraft, ProductOption, SetPartRef } from "@/app/dashboard/quotes/types";
 
 export const BUNDLE_ROLES = ["dining_base", "dining_top"] as const;
 export type BundleRole = (typeof BUNDLE_ROLES)[number];
@@ -256,4 +256,95 @@ function checkBundle(parts: readonly BundleCheckLine[], label: string): string |
   if (!(qty > 0)) return `${label}: quantity must be greater than 0`;
   if (Number(top[0].qty) !== qty) return `${label}: base and top quantity must match`;
   return null;
+}
+
+// ─── Sets → quote lines (0057) ───────────────────────────────────────────────
+
+/**
+ * product_components.role of a dining set's two parts. Mirrors SET_TEMPLATES.dining in
+ * lib/products/sets.ts (that module cannot be imported here at runtime, so a unit test
+ * keeps the two equal).
+ */
+export const DINING_SET_ROLES = { top: "top", base: "base" } as const;
+
+/** Fresh React keys / bundle ids, injected so expansion stays pure and testable. */
+export interface SetExpandSeed {
+  newKey: () => string;
+  newBundleId: () => string;
+}
+
+export type SetExpansion = { ok: true; lines: LineDraft[] } | { ok: false; error: string };
+
+type PartWithProduct = { part: SetPartRef; product: ProductOption };
+
+/**
+ * Pick a set from the quote builder's catalog → the lines it stands for.
+ *  - dining set → one linked base + top (the existing combo card edits it);
+ *  - custom set → one ordinary line per part (qty = part quantity, price = part price).
+ * All or nothing: a part that is inactive, missing or unpriced blocks the whole set with
+ * a message, so a quotation never silently carries half a set. The set itself is not a
+ * line — the parts are what get priced, taxed, produced and delivered.
+ */
+export function expandSetToLines(
+  set: ProductOption,
+  options: readonly ProductOption[],
+  seed: SetExpandSeed,
+): SetExpansion {
+  const parts = set.parts ?? [];
+  if (parts.length === 0) {
+    return { ok: false, error: `"${set.name}" has no parts yet — open it in Products and add them.` };
+  }
+  const resolved: PartWithProduct[] = [];
+  for (const part of parts) {
+    const product = options.find((o) => o.id === part.child_id);
+    if (!product) {
+      return {
+        ok: false,
+        error: `"${set.name}" can't be added — its ${part.role} part is inactive or no longer in the catalog. Reactivate it or edit the set.`,
+      };
+    }
+    if (product.base_price == null) {
+      return { ok: false, error: `"${product.name}" (part of ${set.name}) has no price — set one before quoting this set.` };
+    }
+    resolved.push({ part, product });
+  }
+  return set.set_template === "dining" ? expandDining(set, resolved, seed) : expandCustom(set, resolved, seed);
+}
+
+function expandDining(set: ProductOption, resolved: PartWithProduct[], seed: SetExpandSeed): SetExpansion {
+  const top = resolved.find((r) => r.part.role === DINING_SET_ROLES.top);
+  const base = resolved.find((r) => r.part.role === DINING_SET_ROLES.base);
+  if (!top || !base) {
+    return { ok: false, error: `"${set.name}" is missing its top or its base — edit the set to fix it.` };
+  }
+  // A dining table is exactly two lines. Any further part would silently fall off the
+  // quote (an undercharge), so a set saved with extras is refused until it is fixed.
+  if (resolved.length !== 2) {
+    return { ok: false, error: `"${set.name}" is a Dining set but does not have exactly one top and one base — edit the set to fix it.` };
+  }
+  const [baseLine, topLine] = comboLines(base.product, top.product, {
+    bundleId: seed.newBundleId(),
+    keys: [seed.newKey(), seed.newKey()],
+  });
+  return { ok: true, lines: [baseLine, topLine] };
+}
+
+function expandCustom(set: ProductOption, resolved: PartWithProduct[], seed: SetExpandSeed): SetExpansion {
+  const lines = resolved.map(({ part, product }): LineDraft => ({
+    ...BLANK_COMPONENT,
+    key: seed.newKey(),
+    product_id: product.id,
+    description: `${set.name} — ${product.name}`,
+    qty: String(part.quantity),
+    unit: product.unit ?? BLANK_COMPONENT.unit,
+    unit_price: String(product.base_price ?? 0),
+    hsn: product.hsn ?? BLANK_COMPONENT.hsn,
+    gst_rate: String(product.gst_rate ?? BLANK_COMPONENT.gst_rate),
+    dimensions: product.dimensions ?? "",
+    material: product.material ?? "",
+    polish: product.finish ?? "",
+    bundle_id: null,
+    bundle_role: null,
+  }));
+  return { ok: true, lines };
 }
