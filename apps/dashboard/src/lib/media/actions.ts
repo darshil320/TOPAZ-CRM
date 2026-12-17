@@ -14,6 +14,8 @@
  */
 
 import { apiHeaders } from "@/lib/apiAuth";
+import { getSessionUser } from "@/lib/auth";
+import { mediaUrlCache, splitCached } from "./urlCache";
 
 const API_BASE = process.env.TOPAZ_API_URL ?? "http://localhost:8000";
 const DASHBOARD_API_KEY = process.env.DASHBOARD_API_KEY ?? "";
@@ -207,9 +209,15 @@ export async function getMediaUrls(
   const unique = Array.from(new Set(mediaIds.filter(Boolean)));
   if (unique.length === 0) return { error: null, data: {} };
 
+  // Repeat views skip the API entirely: urls this user was already given a moment ago are
+  // served from memory (see urlCache.ts — per-user, short-lived, bounded).
+  const userId = (await getSessionUser())?.id ?? null;
+  const { hits, missing } = splitCached(mediaUrlCache, userId, thumb, unique);
+  if (missing.length === 0) return { error: null, data: hits };
+
   const chunks: string[][] = [];
-  for (let i = 0; i < unique.length; i += MAX_BATCH) {
-    chunks.push(unique.slice(i, i + MAX_BATCH));
+  for (let i = 0; i < missing.length; i += MAX_BATCH) {
+    chunks.push(missing.slice(i, i + MAX_BATCH));
   }
 
   try {
@@ -227,14 +235,19 @@ export async function getMediaUrls(
       }),
     );
 
-    const data: Record<string, MediaUrlResult> = {};
+    const fetched: Record<string, MediaUrlResult> = {};
     for (const r of responses) {
-      Object.assign(data, r.urls);
+      Object.assign(fetched, r.urls);
+    }
+    if (userId) {
+      for (const [id, value] of Object.entries(fetched)) {
+        mediaUrlCache.set(userId, thumb, id, value);
+      }
     }
     // Report a chunk failure, but still hand back whatever did resolve — a partly
     // illustrated table beats an empty one.
     const failed = responses.find((r) => r.error)?.error ?? null;
-    return { error: failed, data };
+    return { error: failed, data: { ...hits, ...fetched } };
   } catch (err) {
     return { error: networkMessage(err) };
   }

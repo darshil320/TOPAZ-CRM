@@ -30,8 +30,16 @@ export async function updateSession(request: NextRequest) {
     }
   );
 
-  // Refresh session — must be called on every server component request.
-  await supabase.auth.getUser();
+  // Refresh the session cookie — must run on every request.
+  //
+  // `getClaims()`, not `getUser()`: this project signs access tokens with an asymmetric
+  // key (ES256), so the token is verified locally against the cached JWKS — no network
+  // call. `getUser()` made a round trip to Supabase Auth on EVERY request, and Next
+  // prefetches every visible link through this middleware, so one screen of a list was
+  // dozens of auth round trips. `getClaims()` still reads the session first, so an
+  // expired access token is refreshed and the new cookies are set exactly as before.
+  // (With a legacy HS256 key it falls back to `getUser()` itself — never less safe.)
+  await supabase.auth.getClaims();
 
   return supabaseResponse;
 }

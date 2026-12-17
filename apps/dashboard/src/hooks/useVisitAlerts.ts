@@ -10,6 +10,9 @@ export type VisitAlert = {
   occurred_at: string;
 };
 
+/** Longest the alert channel waits for an idle moment before opening anyway. */
+const SUBSCRIBE_DEFER_MS = 2_000;
+
 export function useVisitAlerts(salespersonId: string) {
   const [alerts, setAlerts] = useState<VisitAlert[]>([]);
   // Stable client — must not re-create on every render
@@ -18,24 +21,45 @@ export function useVisitAlerts(salespersonId: string) {
   useEffect(() => {
     if (!salespersonId) return;
     const supabase = supabaseRef.current;
-    const channel = supabase
-      .channel(`visits-alerts-${salespersonId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "visits",
-          filter: `salesperson_id=eq.${salespersonId}`,
-        },
-        (payload) => {
-          const alert = payload.new as VisitAlert;
-          setAlerts((prev) => [alert, ...prev].slice(0, 5));
-        },
-      )
-      .subscribe();
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    const subscribe = () => {
+      channel = supabase
+        .channel(`visits-alerts-${salespersonId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "visits",
+            filter: `salesperson_id=eq.${salespersonId}`,
+          },
+          (payload) => {
+            const alert = payload.new as VisitAlert;
+            setAlerts((prev) => [alert, ...prev].slice(0, 5));
+          },
+        )
+        .subscribe();
+    };
+
+    // This banner is mounted by the shell on EVERY screen. Opening its websocket (TLS +
+    // handshake + subscribe) during first paint competes with the page's own render on a
+    // phone's single, slow connection. Nothing here is needed to render, so wait for the
+    // browser to be idle — with a timeout so the alert channel is still up within seconds.
+    // Safari has no requestIdleCallback, hence the optional shape (cast: lib.dom types it
+    // as always present, which would make the fallback branch look unreachable).
+    const idle = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    const handle = idle.requestIdleCallback
+      ? idle.requestIdleCallback(subscribe, { timeout: SUBSCRIBE_DEFER_MS })
+      : window.setTimeout(subscribe, SUBSCRIBE_DEFER_MS);
+
     return () => {
-      supabase.removeChannel(channel);
+      if (idle.requestIdleCallback) idle.cancelIdleCallback?.(handle);
+      else window.clearTimeout(handle);
+      if (channel) supabase.removeChannel(channel);
     };
   }, [salespersonId]);
 

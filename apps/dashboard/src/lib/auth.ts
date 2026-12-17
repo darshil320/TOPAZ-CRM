@@ -3,21 +3,22 @@
  *
  * Both the layout AND the page beneath it need the current user and their
  * salesperson record. Without deduplication each call hits Supabase over the
- * network (`auth.getUser()` validates the JWT against the auth server; the
- * salesperson lookup is a DB round-trip), so a single navigation fired 4-6
- * serial round-trips before anything rendered — the dashboard's main source of
- * lag.
+ * network (the salesperson lookup is a DB round-trip), so a single navigation
+ * fired several serial round-trips before anything rendered — the dashboard's
+ * main source of lag.
  *
  * React `cache()` memoises the result for the lifetime of one server render
- * pass, so layout + page share a single `getUser()` and a single salesperson
- * query. Security is unchanged: middleware still refreshes/validates the
- * session on every request, and RLS still guards every row.
+ * pass, so layout + page share a single identity read and a single salesperson
+ * query. The identity itself is read with `getClaims()` — a LOCAL signature check
+ * against the project's cached signing keys, not an `auth.getUser()` network call to
+ * Supabase Auth. Security is unchanged: the signature and expiry are still verified,
+ * middleware still refreshes the session on every request, the salesperson lookup
+ * below still requires an active, linked row, and RLS still guards every row.
  *
  * Server-only by construction: the underlying client reads `next/headers`
  * cookies, which throws if imported into a client component.
  */
 import { cache } from "react";
-import type { User } from "@supabase/supabase-js";
 import { createServerSupabaseClient } from "./supabase/server";
 import { isOwnerLevel } from "./roles";
 
@@ -28,13 +29,28 @@ export type CurrentSalesperson = {
   available: boolean | null;
 };
 
+/** The identity fields pages actually read — taken from the verified token's claims. */
+export type SessionUser = {
+  id: string;
+  email: string | null;
+  phone: string | null;
+};
+
+function claimString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
 /** Authenticated user for this request, or null. Deduped per render. */
-export const getSessionUser = cache(async (): Promise<User | null> => {
+export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  return user;
+  const { data, error } = await supabase.auth.getClaims();
+  const claims = data?.claims;
+  if (error || !claims?.sub) return null;
+  return {
+    id: claims.sub,
+    email: claimString(claims.email),
+    phone: claimString(claims.phone),
+  };
 });
 
 /**

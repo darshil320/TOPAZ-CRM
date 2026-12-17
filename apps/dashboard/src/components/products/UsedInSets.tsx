@@ -11,8 +11,8 @@ export default function UsedInSets({ sets }: { sets: UsedInSet[] }) {
       <p className="text-label uppercase text-t3">Used in sets</p>
       <ul className="divide-y divide-ln2">
         {sets.map((s) => (
-          <li key={`${s.id}-${s.role}`} className="flex items-center justify-between gap-2 py-1.5">
-            <Link href={`/dashboard/products/${s.id}`} className="min-w-0 truncate text-ui font-semibold text-t1 hover:underline">
+          <li key={`${s.id}-${s.role}`} className="flex items-start justify-between gap-2 py-1.5">
+            <Link href={`/dashboard/products/${s.id}`} className="min-w-0 break-words text-ui font-semibold text-t1 hover:underline">
               {s.name}
             </Link>
             <span className="flex shrink-0 items-center gap-2 text-meta text-t3">

@@ -78,7 +78,7 @@ function PartCard({ template, part, lineTotal, thumb }: { template: SetTemplate 
             {partLabel(template, part.role)}
             {part.quantity > 1 && <span className="font-mono tabular-nums"> × {part.quantity}</span>}
           </p>
-          <Link href={`/dashboard/products/${part.childId}`} className="block truncate text-body font-semibold text-t1 hover:underline">
+          <Link href={`/dashboard/products/${part.childId}`} className="block break-words text-body font-semibold leading-snug text-t1 hover:underline">
             {part.name}
           </Link>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

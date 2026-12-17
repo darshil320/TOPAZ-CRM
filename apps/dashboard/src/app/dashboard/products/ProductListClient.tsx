@@ -91,41 +91,49 @@ export default function ProductListClient({
 
       <ul className="divide-y divide-ln2">
         {products.map((p) => (
-          <li key={p.id} className="flex items-center gap-3 px-4 py-3 hover:bg-sf2 transition-colors">
+          <li key={p.id} className="flex items-start gap-3 px-4 py-3 hover:bg-sf2 transition-colors">
             {canPrint && (
               <input
                 type="checkbox"
                 checked={selected.has(p.id)}
                 onChange={() => toggle(p.id)}
                 aria-label={`Select ${p.name}`}
-                className="shrink-0 rounded-kbd border-ln"
+                className="mt-1 shrink-0 rounded-kbd border-ln"
               />
             )}
-            <Link href={`/dashboard/products/${p.id}`} className="flex min-w-0 flex-1 items-center gap-3">
-              <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md border border-ln bg-sf2">
-                {p.thumbUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- short-lived signed URL
-                  <img src={p.thumbUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
-                ) : (
-                  <ImageOff className="h-4 w-4 text-t3" strokeWidth={1.7} />
-                )}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className={`block truncate text-body font-semibold ${p.active ? "text-t1" : "text-t3 line-through"}`}>
-                  {p.name}
-                </span>
-                <span className="block truncate text-caption text-t3">
-                  {p.setInfo ? p.setInfo.partsLine : [p.category, p.dimensions].filter(Boolean).join(" · ") || "—"}
-                </span>
-                <span className="flex flex-wrap items-center gap-x-2 font-mono text-meta tabular-nums text-t3">
-                  {p.sku && <span className="font-semibold text-t2">{p.sku}</span>}
-                  <span>#{p.qr_code}</span>
-                  {p.kind !== "standard" && (
-                    <span className="font-sans text-t2">{typeLabel(p.kind, p.set_template)}</span>
+            {/* Phone: the name gets the whole width and the price/stock figures drop onto
+                their own row beneath it. From `sm` up the figures sit in a right-hand column,
+                as before. The name is never truncated — it wraps. */}
+            <Link
+              href={`/dashboard/products/${p.id}`}
+              className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3"
+            >
+              <span className="flex min-w-0 flex-1 items-start gap-3">
+                <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md border border-ln bg-sf2">
+                  {p.thumbUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- short-lived signed URL
+                    <img src={p.thumbUrl} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                  ) : (
+                    <ImageOff className="h-4 w-4 text-t3" strokeWidth={1.7} />
                   )}
                 </span>
+                <span className="min-w-0 flex-1">
+                  <span className={`block break-words text-body font-semibold leading-snug ${p.active ? "text-t1" : "text-t3 line-through"}`}>
+                    {p.name}
+                  </span>
+                  <span className="block break-words text-caption text-t3">
+                    {p.setInfo ? p.setInfo.partsLine : [p.category, p.dimensions].filter(Boolean).join(" · ") || "—"}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-x-2 font-mono text-meta tabular-nums text-t3">
+                    {p.sku && <span className="font-semibold text-t2">{p.sku}</span>}
+                    <span>#{p.qr_code}</span>
+                    {p.kind !== "standard" && (
+                      <span className="font-sans text-t2">{typeLabel(p.kind, p.set_template)}</span>
+                    )}
+                  </span>
+                </span>
               </span>
-              <span className="flex shrink-0 flex-col items-end gap-1">
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:shrink-0 sm:flex-col sm:items-end sm:gap-1">
                 {p.setInfo && <SetFigures info={p.setInfo} />}
                 {!p.setInfo && isStockStatus(p.stock_status) && (
                   <Pill tone={STOCK_STATUS_TONE[p.stock_status]} dot={false}>
@@ -145,7 +153,7 @@ export default function ProductListClient({
                 href={`/dashboard/products/${p.id}/edit`}
                 aria-label={`Edit ${p.name}`}
                 title="Edit"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-ln bg-sf text-t2 hover:border-acc hover:text-t1"
+                className="flex h-9 w-9 shrink-0 items-center justify-center self-start rounded-md border border-ln bg-sf text-t2 hover:border-acc hover:text-t1 sm:self-center"
               >
                 <Pencil className="h-3.5 w-3.5" strokeWidth={2} />
               </Link>
@@ -161,7 +169,7 @@ export default function ProductListClient({
 function StockSummary({ stock }: { stock: StockAt[] }) {
   const held = stock.filter((s) => s.quantity > 0);
   return (
-    <span className="max-w-[14rem] truncate text-right font-mono text-meta tabular-nums text-t3">
+    <span className="break-words font-mono text-meta tabular-nums text-t3 sm:max-w-[14rem] sm:text-right">
       {totalQuantity(stock)} pcs
       {held.length > 0 && ` · ${held.map((s) => `${s.location.name} ${s.quantity}`).join(" · ")}`}
     </span>
@@ -181,7 +189,7 @@ function SetFigures({ info }: { info: SetCardInfo }) {
       {info.available && (
         <span className={`font-mono text-meta tabular-nums ${info.unavailable ? "text-warn" : "text-t2"}`}>{info.available}</span>
       )}
-      {info.limit && <span className="max-w-[14rem] truncate text-right text-meta text-t3">{info.limit}</span>}
+      {info.limit && <span className="break-words text-meta text-t3 sm:max-w-[14rem] sm:text-right">{info.limit}</span>}
     </>
   );
 }
