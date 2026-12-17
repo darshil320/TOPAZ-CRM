@@ -51,7 +51,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import production_repo as repo
 from ..repositories import route_repo, stage_plan_repo, transfer_repo, workshop_staff_repo
 from ..services import handover, roles, stage_flow
@@ -90,7 +90,7 @@ async def _active_workshop(session, workshop_id: UUID) -> None:
 
 @router.get("/unallocated")
 async def unallocated(caller_uid: str = Depends(get_caller_uid)) -> dict:
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         if caller.role not in _ALLOCATING_ROLES:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
@@ -263,7 +263,7 @@ async def my_queue(caller_uid: str = Depends(get_caller_uid)) -> dict:
     write routes gate on (services/stage_flow), so the disabled state and the 403 can
     never disagree.
     """
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         if caller.is_admin:
             rows = await session.execute(
@@ -297,11 +297,14 @@ async def my_queue(caller_uid: str = Depends(get_caller_uid)) -> dict:
         )
         items = [_with_stage_due(item, due_state.get(str(item["id"]))) for item in items]
 
-        incoming = []
-        for ws in workshops:
-            incoming.extend(await transfer_repo.list_transfers(
-                session, workshop_id=str(ws["id"]), direction="in"
-            ))
+        # One query for every workshop (an owner has them all), then regrouped into
+        # workshop order — the order the per-workshop loop this replaced produced. The
+        # sort is stable, so each workshop's own SQL ordering is kept.
+        incoming = await transfer_repo.list_transfers(
+            session, workshop_ids=workshop_ids, direction="in"
+        )
+        position = {wid: n for n, wid in enumerate(workshop_ids)}
+        incoming = sorted(incoming, key=lambda t: position.get(str(t["to_workshop_id"]), len(position)))
     return {
         "workshops": workshops,
         "items": items,
@@ -319,7 +322,7 @@ async def item_detail(order_item_id: UUID, caller_uid: str = Depends(get_caller_
     through their consignment (GET /api/transfers/{id}), which is scoped to the goods
     actually in their van.
     """
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         state = await repo.item_production_state(session, order_item_id)
         if state is None:

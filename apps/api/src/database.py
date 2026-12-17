@@ -30,11 +30,15 @@ gevent/eventlet monkey-patching breaks asyncio.run() inside tasks.
 """
 
 import ssl
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator
 
+from sqlalchemy import event, exc
+from sqlalchemy.util import await_only
 from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
@@ -42,6 +46,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from .config import get_settings
+from .db_ping import needs_ping
 
 # Supabase's pooler serves a cert chain rooted at its own private CA
 # ("Supabase Root 2021 CA"), not a publicly-trusted root — no public CA
@@ -74,15 +79,64 @@ def _make_app_engine():
         pool_timeout=settings.DB_POOL_TIMEOUT_SECONDS,
         # Supabase closes idle connections and the pooler is restarted on their
         # side without notice; both leave a stale socket in the pool that fails
-        # the NEXT request. pre_ping + recycle absorb both.
-        pool_pre_ping=True,
+        # the NEXT request. `pool_recycle` plus the idle-gated ping below absorb both.
+        #
+        # NOT `pool_pre_ping=True`: that proves every connection alive on every
+        # checkout, ~3 round trips each. Measured on the VPS (128ms RTT to the pooler)
+        # a one-query request took 772ms with it and 387ms without — the ping was half
+        # of every request. See `_install_idle_ping`.
         pool_recycle=settings.DB_POOL_RECYCLE_SECONDS,
         connect_args=connect_args,
     )
 
 
+_LAST_CHECKIN_KEY = "topaz_last_checkin"
+# A dead socket can hang until the OS gives up; a stuck ping must not stall the request.
+_PING_TIMEOUT_SECONDS = 5.0
+
+
+def _install_idle_ping(engine: AsyncEngine, idle_threshold_seconds: float) -> None:
+    """Health-check a pooled connection only when it has sat idle.
+
+    A connection returned to the pool moments ago is alive; one idle for a minute may
+    have been dropped by the pooler. Raising DisconnectionError from a pool `checkout`
+    listener makes SQLAlchemy discard that connection and transparently check out a
+    fresh one, which is exactly what `pool_pre_ping` did — just not on every request.
+    """
+    sync_engine = engine.sync_engine
+
+    @event.listens_for(sync_engine, "connect")
+    def _on_connect(dbapi_connection, connection_record):  # pragma: no cover - needs a DB
+        connection_record.info.pop(_LAST_CHECKIN_KEY, None)
+
+    @event.listens_for(sync_engine, "checkin")
+    def _on_checkin(dbapi_connection, connection_record):  # pragma: no cover - needs a DB
+        connection_record.info[_LAST_CHECKIN_KEY] = time.monotonic()
+
+    @event.listens_for(sync_engine, "checkout")
+    def _on_checkout(dbapi_connection, connection_record, connection_proxy):  # pragma: no cover
+        if not needs_ping(
+            last_checkin=connection_record.info.get(_LAST_CHECKIN_KEY),
+            now=time.monotonic(),
+            idle_threshold_seconds=idle_threshold_seconds,
+        ):
+            return
+        try:
+            # The raw asyncpg connection, one simple-protocol round trip. The dialect's
+            # own `do_ping` wraps the query in BEGIN / prepare / ROLLBACK — four round
+            # trips (~500ms here) — which would make the rare idle ping cost more than
+            # the request it guards. `select 1`, not `;`: asyncpg cannot decode the
+            # command tag of an empty query and raises on a perfectly healthy connection.
+            await_only(
+                connection_record.driver_connection.execute("select 1", timeout=_PING_TIMEOUT_SECONDS)
+            )
+        except Exception as err:  # noqa: BLE001 - any ping failure means "do not reuse"
+            raise exc.DisconnectionError(f"idle connection failed its ping: {err}") from err
+
+
 # Eager init at module load — avoids the M-1 check-and-set race under threaded servers.
 _app_engine = _make_app_engine()
+_install_idle_ping(_app_engine, get_settings().DB_PING_IDLE_SECONDS)
 _app_session_factory = async_sessionmaker(_app_engine, expire_on_commit=False)
 
 
@@ -95,6 +149,27 @@ async def get_api_session() -> AsyncGenerator[AsyncSession, None]:
     differs.
     """
     async with _app_session_factory() as session:
+        yield session
+
+
+@asynccontextmanager
+async def get_api_read_session() -> AsyncGenerator[AsyncSession, None]:
+    """Pooled session for a READ-ONLY request: one round trip per statement, no more.
+
+    A normal session sends BEGIN, then each statement, then COMMIT/ROLLBACK — two extra
+    round trips (~256ms at the VPS's 128ms RTT) around every request that only reads.
+    This session runs in AUTOCOMMIT: no BEGIN, nothing to end. Measured one-query
+    request: 387ms on `get_api_session`, 129ms here.
+
+    ONLY for routes that never write. Every statement commits immediately and there is
+    no rollback, so a write through this session cannot be undone, and several reads
+    no longer share one snapshot. A route that writes anything — even an audit row —
+    uses `get_api_session`.
+    """
+    async with _app_session_factory() as session:
+        # Must be the first thing on the session: it fixes the connection's
+        # isolation level before SQLAlchemy begins a transaction on it.
+        await session.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
         yield session
 
 

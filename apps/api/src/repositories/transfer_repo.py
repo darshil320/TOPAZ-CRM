@@ -11,6 +11,7 @@ The status machine is enforced in api/transfers.py (one legal predecessor set pe
 edge); this module moves rows and appends events.
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
@@ -136,9 +137,25 @@ async def get_transfer(session: AsyncSession, transfer_id: UUID) -> dict | None:
 async def transfer_items(session: AsyncSession, transfer_id: UUID) -> list[dict]:
     """The consignment's lines — money-blind. `thumb_key` is the item's newest ready
     photo so the courier can recognise the goods without reading anything."""
+    return (await transfer_items_many(session, [transfer_id]))[str(transfer_id)]
+
+
+async def transfer_items_many(
+    session: AsyncSession, transfer_ids: Sequence[UUID | str]
+) -> dict[str, list[dict]]:
+    """`transfer_items` for SEVERAL consignments in ONE query: {transfer id -> lines}.
+
+    A courier's home screen lists every open run with its items; loading them per run
+    was one ~130ms round trip each. Every requested id is present in the result, with an
+    empty list when it has no lines, and each list keeps the query's order. Same
+    money-blind projection as the single-transfer read.
+    """
+    ids = [str(i) for i in transfer_ids]
+    if not ids:
+        return {}
     result = await session.execute(
         text(
-            "SELECT ti.id, ti.order_item_id, ti.route_leg_id, ti.qty, ti.open,"
+            "SELECT ti.transfer_id, ti.id, ti.order_item_id, ti.route_leg_id, ti.qty, ti.open,"
             "       oi.description, oi.unit, oi.dimensions, oi.material, oi.spec_notes,"
             "       oi.current_stage,"
             "       o.order_no, c.name AS customer_name,"
@@ -150,11 +167,16 @@ async def transfer_items(session: AsyncSession, transfer_id: UUID) -> list[dict]
             " JOIN order_items oi ON oi.id = ti.order_item_id"
             " JOIN orders o ON o.id = oi.order_id"
             " JOIN customers c ON c.id = o.customer_id"
-            " WHERE ti.transfer_id = :id ORDER BY oi.sort, oi.description"
+            " WHERE ti.transfer_id = any(cast(:ids as uuid[])) ORDER BY oi.sort, oi.description"
         ),
-        {"id": str(transfer_id)},
+        {"ids": ids},
     )
-    return [dict(m) for m in result.mappings().all()]
+    grouped: dict[str, list[dict]] = {i: [] for i in ids}
+    for row in result.mappings().all():
+        line = dict(row)
+        owner = str(line.pop("transfer_id"))
+        grouped.setdefault(owner, []).append(line)
+    return grouped
 
 
 async def lock_transfer_items(session: AsyncSession, transfer_id: UUID) -> list[dict]:
@@ -286,16 +308,24 @@ async def list_transfers(
     *,
     courier_salesperson_id: str | UUID | None = None,
     workshop_id: str | UUID | None = None,
+    workshop_ids: Sequence[str | UUID] | None = None,
     direction: str | None = None,
     statuses: tuple[str, ...] = OPEN_STATUSES,
     limit: int = 100,
 ) -> list[dict]:
     """Filtered consignment list with item counts.
 
-    `direction` ('in' | 'out' | None) only applies alongside `workshop_id`: 'in' is the
-    destination's Incoming screen, 'out' the origin's Sent list, None is both.
-    `statuses` is bound as a Postgres array, never string-joined.
+    `direction` ('in' | 'out' | None) only applies alongside `workshop_id` /
+    `workshop_ids`: 'in' is the destination's Incoming screen, 'out' the origin's Sent
+    list, None is both. `workshop_ids` is the many-workshop form of `workshop_id` — one
+    query for an owner's every workshop instead of one round trip each; an empty list
+    means "no workshops", so it returns nothing without querying. The two are mutually
+    exclusive. `statuses` is bound as a Postgres array, never string-joined.
     """
+    if workshop_id is not None and workshop_ids is not None:
+        raise ValueError("pass workshop_id or workshop_ids, not both")
+    if workshop_ids is not None and len(workshop_ids) == 0:
+        return []
     where = ["t.status = any(:statuses)"]
     params: dict = {"statuses": list(statuses), "limit": limit}
     if courier_salesperson_id is not None:
@@ -310,6 +340,15 @@ async def list_transfers(
         else:
             where.append("(t.to_workshop_id = cast(:ws as uuid)"
                          " OR t.from_workshop_id = cast(:ws as uuid))")
+    elif workshop_ids is not None:
+        params["ws_ids"] = [str(w) for w in workshop_ids]
+        if direction == "in":
+            where.append("t.to_workshop_id = any(cast(:ws_ids as uuid[]))")
+        elif direction == "out":
+            where.append("t.from_workshop_id = any(cast(:ws_ids as uuid[]))")
+        else:
+            where.append("(t.to_workshop_id = any(cast(:ws_ids as uuid[]))"
+                         " OR t.from_workshop_id = any(cast(:ws_ids as uuid[])))")
     result = await session.execute(
         text(
             f"SELECT {_COLUMNS_T},"

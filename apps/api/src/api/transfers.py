@@ -45,7 +45,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import (
     production_repo,
     route_repo,
@@ -166,7 +166,7 @@ async def my_runs(caller_uid: str = Depends(get_caller_uid)) -> dict:
     A courier with nothing assigned gets an empty list, not a 403: "no runs today" is a
     normal state and the app must render it rather than an error.
     """
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         caps = stage_flow.capabilities_for(role=caller.role, staff_role=None)
         if stage_flow.CAP_TRANSIT not in caps:
@@ -176,14 +176,15 @@ async def my_runs(caller_uid: str = Depends(get_caller_uid)) -> dict:
             session,
             courier_salesperson_id=None if caller.is_admin else caller.salesperson_id,
         )
-        for run in runs:
-            run["items"] = await transfer_repo.transfer_items(session, UUID(str(run["id"])))
+        # One query for every run's lines — not one round trip per run.
+        items_by_run = await transfer_repo.transfer_items_many(session, [r["id"] for r in runs])
+        runs = [{**run, "items": items_by_run.get(str(run["id"]), [])} for run in runs]
     return {"transfers": runs}
 
 
 @router.get("/{transfer_id}")
 async def get_transfer(transfer_id: UUID, caller_uid: str = Depends(get_caller_uid)) -> dict:
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         transfer = await _load_or_404(session, transfer_id, lock=False)
         await _assert_can_read(session, caller, transfer)
@@ -224,7 +225,7 @@ async def list_transfers(
     if direction not in (None, "in", "out"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                             detail="direction must be 'in' or 'out'")
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         if workshop_id is not None and not caller.is_admin:
             role = await workshop_staff_repo.staff_role_at(

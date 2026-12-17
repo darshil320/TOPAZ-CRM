@@ -101,6 +101,8 @@ def wired(monkeypatch):
         return (None, uuid4())
 
     monkeypatch.setattr(leads, "get_api_session", _session)
+
+    monkeypatch.setattr(leads, "get_api_read_session", _session)
     monkeypatch.setattr(authz, "resolve_caller", _resolve_caller)
     monkeypatch.setattr(lead_repo, "get_lead", _get_lead)
     monkeypatch.setattr(lead_repo, "create_lead", _create_lead)

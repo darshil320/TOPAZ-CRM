@@ -66,7 +66,7 @@ def wired(monkeypatch):
             raise storage.StorageError("storage down")
         return {k: f"https://signed.example/{k}?token=t" for k in keys}
 
-    monkeypatch.setattr(public_products, "get_api_session", _session)
+    monkeypatch.setattr(public_products, "get_api_read_session", _session)
     monkeypatch.setattr(product_repo, "get_public_by_code", _get_public)
     monkeypatch.setattr(product_repo, "get_public_parts", _get_parts)
     monkeypatch.setattr(storage, "signed_urls_async", _sign)

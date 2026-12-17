@@ -16,6 +16,7 @@ those roles have to production data, and adding a price column here would hand i
 them through the service-role connection where RLS does not apply.
 """
 
+import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from uuid import UUID
@@ -23,6 +24,8 @@ from uuid import UUID
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..config import get_settings
+from ..ttl_cache import TTLCache
 from . import audit_repo
 
 # Money-blind item columns, in one place so the queue read, the item read and the
@@ -246,8 +249,36 @@ async def unallocated_items(
 # ════════════════════════════════════════════════════════════════════════════
 # Module 09 — the stage machine
 # ════════════════════════════════════════════════════════════════════════════
+_stage_defs_cache: TTLCache[list[dict]] | None = None
+
+
+def _stage_defs_cache_instance() -> TTLCache[list[dict]]:
+    global _stage_defs_cache
+    if _stage_defs_cache is None:
+        _stage_defs_cache = TTLCache(
+            ttl_seconds=get_settings().STAGE_DEFS_CACHE_SECONDS, max_entries=4
+        )
+    return _stage_defs_cache
+
+
+def reset_stage_defs_cache() -> None:
+    """Forget the cached stage table and re-read the TTL setting (tests; migrations)."""
+    global _stage_defs_cache
+    _stage_defs_cache = None
+
+
 async def stage_defs(session: AsyncSession, *, active_only: bool = True) -> list[dict]:
-    """The stage table, ordered. Fed straight into services/stage_flow.to_stages()."""
+    """The stage table, ordered. Fed straight into services/stage_flow.to_stages().
+
+    Cached for STAGE_DEFS_CACHE_SECONDS: it is static configuration yet was read on seven
+    production paths, each a ~130ms round trip to the database. Callers get COPIES, so
+    mutating a returned row cannot poison the cache. (The per-stage day budgets owners
+    edit live in `default_days`, which this query does not select.)
+    """
+    cache = _stage_defs_cache_instance()
+    cached = cache.get(active_only, now=time.monotonic())
+    if cached is not None:
+        return [dict(r) for r in cached]
     result = await session.execute(
         text(
             "SELECT code, sort, label_en, label_gu, photo_required, active"
@@ -256,7 +287,9 @@ async def stage_defs(session: AsyncSession, *, active_only: bool = True) -> list
         ),
         {"active_only": active_only},
     )
-    return [dict(m) for m in result.mappings().all()]
+    rows = [dict(m) for m in result.mappings().all()]
+    cache.set(active_only, [dict(r) for r in rows], now=time.monotonic())
+    return rows
 
 
 async def lock_item_for_event(session: AsyncSession, order_item_id: UUID) -> dict | None:

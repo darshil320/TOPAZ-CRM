@@ -28,7 +28,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict
 
-from ..database import get_api_session
+from ..database import get_api_read_session
 from ..repositories import product_repo
 from ..services import product_codes
 
@@ -98,7 +98,9 @@ async def public_product(code: str, response: Response) -> PublicProduct:
     canonical = product_codes.normalize_code(code)
     if canonical is None:
         raise _not_found()
-    async with get_api_session() as session:
+    # Read-only and public: no BEGIN/COMMIT round trips around two SELECTs. Deliberately
+    # NOT cached — edits must show on the very next scan (see Cache-Control below).
+    async with get_api_read_session() as session:
         row = await product_repo.get_public_by_code(session, canonical)
         parts = [] if row is None else await product_repo.get_public_parts(session, canonical)
     if row is None:

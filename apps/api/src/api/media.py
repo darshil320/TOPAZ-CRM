@@ -24,9 +24,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import media_repo as repo
-from ..services import media_entities, roles, storage
+from ..services import media_cache, media_entities, roles, storage
 from . import authz
 from .deps import get_caller_uid, require_dashboard_key
 
@@ -338,9 +338,14 @@ async def media_url(media_id: UUID, thumb: bool = False,
     """Short-lived signed READ url. `thumb=true` falls back to the full image when
     the thumbnail hasn't been generated (or failed)."""
     settings = get_settings()
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
-        row = await repo.get_media(session, media_id)
+        cached_rows, _ = media_cache.get_rows([media_id])
+        row = cached_rows.get(str(media_id))
+        if row is None:
+            row = await repo.get_media(session, media_id)
+            if row is not None:
+                media_cache.remember_rows([row])
         if row is None or row["status"] != "ready":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not available")
         # Mirrors the media_select RLS policy: customer media is off-limits to the
@@ -349,14 +354,18 @@ async def media_url(media_id: UUID, thumb: bool = False,
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                                 detail="Not authorized to view this image")
     key = row["thumb_key"] if (thumb and row["thumb_key"]) else row["storage_key"]
-    try:
-        url = await storage.signed_url_async(
-            settings.MEDIA_BUCKET, key, settings.MEDIA_URL_TTL_SECONDS
-        )
-    except storage.StorageError as exc:
-        logger.error("Media URL sign failed for %s: %s", media_id, exc)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
-                            detail="Could not generate the image link") from exc
+    url_hits, _ = media_cache.get_urls(settings.MEDIA_BUCKET, [key])
+    url = url_hits.get(key)
+    if url is None:
+        try:
+            url = await storage.signed_url_async(
+                settings.MEDIA_BUCKET, key, settings.MEDIA_URL_TTL_SECONDS
+            )
+        except storage.StorageError as exc:
+            logger.error("Media URL sign failed for %s: %s", media_id, exc)
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                                detail="Could not generate the image link") from exc
+        media_cache.remember_urls(settings.MEDIA_BUCKET, {key: url})
     return {"url": url, "is_thumb": key != row["storage_key"]}
 
 
@@ -381,9 +390,15 @@ async def media_urls(req: UrlsRequest, caller_uid: str = Depends(get_caller_uid)
     if not ids:
         return {"urls": {}}
 
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
-        rows = await repo.get_media_many(session, ids)
+        # Settled rows (ready + thumbnail) come from the process cache; only the rest cost
+        # a round trip. Authorization below runs on EVERY request against the row — the
+        # cache holds rows, never decisions.
+        cached_rows, to_query = media_cache.get_rows(ids)
+        fetched = await repo.get_media_many(session, [UUID(m) for m in to_query]) if to_query else []
+    media_cache.remember_rows(fetched)
+    rows = [*cached_rows.values(), *fetched]
 
     # Same rule as media_url above (and the media_select RLS policy): customer
     # media is off-limits to the production/delivery roles.
@@ -405,15 +420,25 @@ async def media_urls(req: UrlsRequest, caller_uid: str = Depends(get_caller_uid)
         media_id: (row["thumb_key"] if (req.thumb and row["thumb_key"]) else row["storage_key"])
         for media_id, row in keyed.items()
     }
-    try:
-        signed = await storage.signed_urls_async(
-            settings.MEDIA_BUCKET, list(wanted.values()), settings.MEDIA_URL_TTL_SECONDS
-        )
-    except storage.StorageError as exc:
-        # The whole request failed (Storage unreachable/unconfigured), not one key.
-        logger.error("Batch media URL sign failed for %d image(s): %s", len(wanted), exc)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
-                            detail="Could not generate the image links") from exc
+    # Reuse a recent signed URL for the same object: it costs no Storage round trip AND
+    # stays identical across page loads, so the phone's HTTP cache can serve the photo.
+    signed, to_sign = media_cache.get_urls(settings.MEDIA_BUCKET, list(wanted.values()))
+    if to_sign:
+        try:
+            fresh = await storage.signed_urls_async(
+                settings.MEDIA_BUCKET, to_sign, settings.MEDIA_URL_TTL_SECONDS
+            )
+        except storage.StorageError as exc:
+            # The whole sign call failed (Storage unreachable/unconfigured), not one key.
+            logger.error("Batch media URL sign failed for %d image(s): %s", len(to_sign), exc)
+            if not signed:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                                    detail="Could not generate the image links") from exc
+            # Some URLs are already in hand: serve those, leave the rest as placeholder
+            # tiles — the same partial-success contract as a single dead key.
+            fresh = {}
+        media_cache.remember_urls(settings.MEDIA_BUCKET, fresh)
+        signed = {**signed, **fresh}
 
     urls = {
         media_id: {"url": signed[key], "is_thumb": key != keyed[media_id]["storage_key"]}

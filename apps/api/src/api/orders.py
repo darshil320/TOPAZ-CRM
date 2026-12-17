@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import order_repo as repo
 from ..repositories import payment_repo
 from ..repositories import quotation_repo
@@ -177,7 +177,7 @@ async def cancellation_preview(order_id: UUID,
     and whether anything blocks the cancellation at all. Discovering "₹2,50,000 was
     paid on this" after cancelling is how a showroom loses trust in the tool.
     """
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         await _authorize_order(session, caller_uid, order_id)
         state = await repo.cancellation_state(session, order_id)
     if not state:

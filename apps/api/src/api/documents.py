@@ -36,7 +36,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import text
 
 from ..config import get_settings
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import delivery_repo, document_repo
 from ..services import storage
 from . import authz
@@ -72,7 +72,7 @@ async def delivery_consignments(
     customer's name to a salesperson who only owns the first. An unreadable recipient is
     OMITTED rather than 403'd — the caller is legitimately entitled to their own row.
     """
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         exists = await session.execute(
             text("SELECT 1 FROM deliveries WHERE id = :id"), {"id": str(delivery_id)}
@@ -141,7 +141,7 @@ async def challan_url(
 ) -> dict:
     """A short-lived signed URL for this consignment's challan PDF."""
     settings = get_settings()
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         consignment = await _consignment_or_404(session, consignment_id)
         # READ is wider than write on purpose: accounts reconcile challans against

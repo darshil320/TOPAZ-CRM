@@ -91,6 +91,8 @@ def wired(monkeypatch):
         return state["bundle_lines"]
 
     monkeypatch.setattr(products, "get_api_session", _session)
+
+    monkeypatch.setattr(products, "get_api_read_session", _session)
     monkeypatch.setattr(product_repo, "bundle_line_count", _bundle_lines)
     monkeypatch.setattr(product_repo, "sku_owner", _sku_owner)
     monkeypatch.setattr(product_repo, "record_movements", _record)

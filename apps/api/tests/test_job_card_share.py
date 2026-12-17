@@ -95,6 +95,8 @@ def commitable_session(monkeypatch):
 
     monkeypatch.setattr(job_cards, "get_api_session", _session)
 
+    monkeypatch.setattr(job_cards, "get_api_read_session", _session)
+
 
 def test_every_page_is_shared(wired):
     wired["keys"] = ["job_cards/o1/v2-p01.jpg", "job_cards/o1/v2-p02.jpg", "job_cards/o1/v2-p03.jpg"]

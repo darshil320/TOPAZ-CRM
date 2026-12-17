@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import production_repo, route_repo
 from ..services import route_plan, stage_flow
 from ..services.route_plan import LegSpec, RoutePlanError
@@ -116,7 +116,7 @@ async def _assert_workshops_active(session, workshop_ids: list[str]) -> None:
 
 @router.get("/items/{order_item_id}/route")
 async def get_route(order_item_id: UUID, caller_uid: str = Depends(get_caller_uid)) -> dict:
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         state = await production_repo.item_production_state(session, order_item_id)
         if state is None:
@@ -377,7 +377,7 @@ async def reflow_route(order_item_id: UUID, req: ReflowRequest,
 # ─── Route templates ─────────────────────────────────────────────────────────
 @router.get("/templates")
 async def list_templates(active: bool = True, caller_uid: str = Depends(get_caller_uid)) -> dict:
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         await authz.resolve_caller(session, caller_uid)
         templates = await route_repo.list_templates(session, active_only=active)
     return {"templates": templates}

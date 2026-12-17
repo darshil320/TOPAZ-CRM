@@ -36,7 +36,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import stage_plan_repo
 from ..services import stage_flow, stage_plan
 from ..services.stage_plan import PlanRow
@@ -128,7 +128,7 @@ def _to_plan_rows(rows: list[PlanRowInput]) -> list[PlanRow]:
 
 @router.get("/items/{order_item_id}")
 async def get_plan(order_item_id: UUID, caller_uid: str = Depends(get_caller_uid)) -> dict:
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         context = await _load_context(session, order_item_id)
         await _assert_can_read(session, caller, context)
@@ -252,7 +252,7 @@ async def snooze_stage(order_item_id: UUID, stage_code: str, req: SnoozeRequest,
 
 @router.get("/stage-defs")
 async def list_stage_defaults(caller_uid: str = Depends(get_caller_uid)) -> dict:
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         await authz.resolve_caller(session, caller_uid)
         stages = await stage_plan_repo.stage_defs_with_defaults(session)
     return {"stages": stages}

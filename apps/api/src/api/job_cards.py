@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import audit_repo, document_repo, job_card_repo, order_repo, quotation_repo
 from ..services import storage
 from . import authz
@@ -201,7 +201,7 @@ async def job_card_url(source: str, entity_id: UUID,
     _check_source(source)
     settings = get_settings()
     kind = _doc_kind(settings.JOB_CARD_FORMAT)
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         await _authorize(session, caller_uid, source, entity_id)
         key = await document_repo.latest_storage_key(session, source, entity_id, kind)
         if key is None:

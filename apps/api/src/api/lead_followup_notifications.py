@@ -16,7 +16,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import lead_followup_repo as repo
 from . import authz
 from .deps import get_caller_uid, require_dashboard_key
@@ -32,7 +32,7 @@ def _scope(caller: authz.Caller) -> str | None:
 
 @router.get("")
 async def list_notifications(auth_uid: str = Depends(get_caller_uid)) -> dict:
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, auth_uid)
         scope = _scope(caller)
         notifications = await repo.list_notifications(session, salesperson_id=scope)

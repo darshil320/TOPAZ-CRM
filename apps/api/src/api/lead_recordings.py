@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import lead_recording_repo as repo
 from ..repositories import lead_repo
 from ..services import lead_audio, storage
@@ -170,7 +170,7 @@ async def list_recordings(lead_id: UUID, auth_uid: str = Depends(get_caller_uid)
     """Not creator/owner gated — matches leads_select's open read. Any active
     salesperson may hear a prior call on a lead, same as they may read its fields."""
     settings = get_settings()
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         await authz.resolve_caller(session, auth_uid)
         await _load_lead_or_404(session, lead_id)
         rows = await repo.list_for_lead(session, lead_id)

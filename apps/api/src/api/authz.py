@@ -6,13 +6,16 @@ the RLS policies do NOT apply on the service-role connection the API uses, so th
 layer is the authorization boundary (security-review HIGH-3/HIGH-4).
 """
 
+import time
 from dataclasses import dataclass
 
 from fastapi import HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..config import get_settings
 from ..services import roles
+from ..ttl_cache import TTLCache
 
 # Roles that may write any customer's quotes/orders (no assignment needed).
 _QUOTE_ORDER_ADMIN = roles.VIEW_ALL
@@ -50,8 +53,43 @@ class Caller:
         return self.role in roles.OWNER_LEVEL
 
 
+_CALLER_CACHE_MAX_ENTRIES = 512
+_caller_cache: TTLCache[Caller] | None = None
+
+
+def _caller_cache_instance() -> TTLCache[Caller]:
+    """The process-wide caller cache, built on first use so the TTL comes from settings."""
+    global _caller_cache
+    if _caller_cache is None:
+        _caller_cache = TTLCache(
+            ttl_seconds=get_settings().CALLER_CACHE_TTL_SECONDS,
+            max_entries=_CALLER_CACHE_MAX_ENTRIES,
+        )
+    return _caller_cache
+
+
+def reset_caller_cache() -> None:
+    """Drop every cached caller and re-read the TTL setting. For tests and for any
+    code path that knows staff access just changed."""
+    global _caller_cache
+    _caller_cache = None
+
+
 async def resolve_caller(session: AsyncSession, auth_uid: str) -> Caller:
-    """Map a verified auth uid to an active salesperson. 403 if none."""
+    """Map a verified auth uid to an active salesperson. 403 if none.
+
+    Cached per auth uid for CALLER_CACHE_TTL_SECONDS: the lookup is otherwise one extra
+    ~130ms round trip to Supabase at the head of EVERY authenticated request. Only a
+    successful resolution is cached, so a user who is linked a moment after a 403 is
+    admitted on the next call. The trade-off is explicit: deactivating a staff member or
+    changing their role takes effect on API routes within the TTL (default 30s), not
+    instantly. The JWT is verified on every request regardless.
+    """
+    cache = _caller_cache_instance()
+    cached = cache.get(auth_uid, now=time.monotonic())
+    if cached is not None:
+        return cached
+
     row = await session.execute(
         text("SELECT id, role FROM salespersons WHERE auth_uid = :uid AND active = true"),
         {"uid": auth_uid},
@@ -59,7 +97,9 @@ async def resolve_caller(session: AsyncSession, auth_uid: str) -> Caller:
     r = row.mappings().first()
     if r is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No active staff record")
-    return Caller(salesperson_id=str(r["id"]), role=str(r["role"]))
+    caller = Caller(salesperson_id=str(r["id"]), role=str(r["role"]))
+    cache.set(auth_uid, caller, now=time.monotonic())
+    return caller
 
 
 async def _is_assigned(session: AsyncSession, salesperson_id: str, customer_id: str) -> bool:

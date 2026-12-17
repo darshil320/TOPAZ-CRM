@@ -32,7 +32,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status as http_sta
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import get_settings
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import enrollment_repo, lead_recording_repo, lead_repo as repo
 from ..services import lead_status, storage
 from . import authz
@@ -142,7 +142,7 @@ async def list_leads(
 ):
     if status and status not in lead_status.ALLOWED_TRANSITIONS:
         raise HTTPException(status_code=422, detail=f"unknown status '{status}'")
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         return {
             "leads": await repo.list_leads(
                 session, status=status, assigned_to=assigned_to,
@@ -154,7 +154,7 @@ async def list_leads(
 
 @router.get("/{lead_id}")
 async def get_lead(lead_id: UUID):
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         lead = await repo.get_lead(session, lead_id)
     if lead is None:
         raise HTTPException(status_code=404, detail="lead not found")

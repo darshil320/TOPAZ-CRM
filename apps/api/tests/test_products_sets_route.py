@@ -112,6 +112,8 @@ def wired(monkeypatch):
         return None
 
     monkeypatch.setattr(products, "get_api_session", _session)
+
+    monkeypatch.setattr(products, "get_api_read_session", _session)
     monkeypatch.setattr(authz, "resolve_caller", _resolve)
     monkeypatch.setattr(product_repo, "create_product", _create)
     monkeypatch.setattr(product_repo, "update_product", _update)

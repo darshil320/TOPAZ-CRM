@@ -13,13 +13,22 @@ from fastapi import Header, HTTPException, status
 from ..config import get_settings
 
 
+_JWKS_LIFESPAN_SECONDS = 3600
+
+
 @functools.lru_cache(maxsize=4)
 def _jwk_client(jwks_url: str):
     """Cached JWKS client for a project's asymmetric signing keys. PyJWKClient
-    caches the fetched keys internally and refetches on an unknown `kid`."""
+    caches the fetched keys internally and refetches on an unknown `kid`.
+
+    `lifespan` is how long the fetched key SET is trusted before a refetch (PyJWT's
+    default is 300s). The refetch is a blocking HTTPS call to Supabase from the VPS,
+    so a short lifespan put a slow request in front of some caller every five minutes.
+    Signing keys rotate rarely, and a rotation introduces a NEW `kid`, which triggers
+    an immediate refetch regardless — so a longer lifespan costs no correctness."""
     from jwt import PyJWKClient
 
-    return PyJWKClient(jwks_url)
+    return PyJWKClient(jwks_url, lifespan=_JWKS_LIFESPAN_SECONDS)
 
 
 def require_dashboard_key(api_key: str = Header(alias="API-Key")) -> None:

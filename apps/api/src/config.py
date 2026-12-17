@@ -24,6 +24,21 @@ class Settings(BaseSettings):
     # Under Supabase's own idle-connection timeout, so a recycled connection is
     # replaced by us before it is closed under us.
     DB_POOL_RECYCLE_SECONDS: int = 900
+    # A pooled connection idle this long is health-checked before reuse; one used more
+    # recently is handed out untouched. Replaces `pool_pre_ping`, which pinged EVERY
+    # checkout at ~3 round trips (~385ms from the VPS to the Mumbai pooler). 0 pings
+    # every reuse (the old behaviour). Keep well under DB_POOL_RECYCLE_SECONDS.
+    DB_PING_IDLE_SECONDS: int = 60
+    # How long the production stage table (static configuration: it changes by migration)
+    # is reused before being re-read. It is consulted on every stage write and on the
+    # workshop queue. 0 disables. A migration that edits stages is visible within this
+    # many seconds, or immediately after the next API deploy/reload.
+    STAGE_DEFS_CACHE_SECONDS: int = 120
+    # How long a resolved caller (auth uid -> salesperson id + role) is reused before
+    # the salespersons row is read again. Removes one round trip per API request in a
+    # burst. A deactivated/deleted member or a role change takes effect within this
+    # many seconds on API routes. 0 disables the cache.
+    CALLER_CACHE_TTL_SECONDS: int = 30
     # SET THIS TRUE IF DATABASE_URL POINTS AT A TRANSACTION-MODE POOLER
     # (Supabase's port 6543). Transaction mode can hand consecutive statements to
     # different server connections, which invalidates SQLAlchemy's per-connection
@@ -163,6 +178,15 @@ class Settings(BaseSettings):
     MEDIA_UPLOAD_TTL_SECONDS: int = 900
     # Lifetime of a signed READ url handed to the dashboard/PWA gallery.
     MEDIA_URL_TTL_SECONDS: int = 3600
+    # How long the API reuses one signed URL for the same object. The same URL on every
+    # page load is what lets the phone's HTTP cache (and the CDN) serve a photo it already
+    # has — Storage sends ETag/Last-Modified, but a fresh token per call made every URL
+    # unique. Clamped to half of MEDIA_URL_TTL_SECONDS so a handed-out URL always has at
+    # least half its life left. 0 disables (a fresh URL per call, the old behaviour).
+    MEDIA_URL_CACHE_SECONDS: int = 1800
+    # How long a settled media row (ready, thumbnail present) is reused before the row is
+    # re-read. Pending / thumbless rows are never cached.
+    MEDIA_ROW_CACHE_SECONDS: int = 60
     # Longest edge of the generated thumbnail (tasks/media.py::make_thumb).
     MEDIA_THUMB_EDGE_PX: int = 400
     # JPEG quality for generated thumbnails.

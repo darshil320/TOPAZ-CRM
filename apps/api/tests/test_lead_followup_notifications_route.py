@@ -74,6 +74,8 @@ def wired(monkeypatch):
         return 1
 
     monkeypatch.setattr(routes, "get_api_session", _session)
+
+    monkeypatch.setattr(routes, "get_api_read_session", _session)
     monkeypatch.setattr(authz, "resolve_caller", _resolve_caller)
     monkeypatch.setattr(lead_followup_repo, "list_notifications", _list_notifications)
     monkeypatch.setattr(lead_followup_repo, "unread_count", _unread_count)

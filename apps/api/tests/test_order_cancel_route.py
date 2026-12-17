@@ -63,6 +63,8 @@ def wired(monkeypatch):
         return {"legs_cancelled": 2, "assignments_closed": 2, "stage_plans_skipped": 3}
 
     monkeypatch.setattr(orders, "get_api_session", _session)
+
+    monkeypatch.setattr(orders, "get_api_read_session", _session)
     monkeypatch.setattr(orders, "_authorize_order", _authorize_order)
     monkeypatch.setattr(order_repo, "cancellation_state", _cancellation_state)
     monkeypatch.setattr(order_repo, "get_status", _get_status)

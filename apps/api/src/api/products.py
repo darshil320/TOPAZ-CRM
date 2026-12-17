@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.exc import IntegrityError
 
 from ..config import get_settings
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import audit_repo, product_repo
 from ..services import product_codes, product_sets, qr_stickers, roles, stock_ledger, storage
 from . import authz
@@ -433,7 +433,7 @@ async def update_product(
 @router.get("/{product_id}/qr")
 async def product_qr(product_id: UUID, uid: str = Depends(get_caller_uid)) -> dict:
     """The sticker's QR as an SVG data URI, for the product page preview."""
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, uid)
         authz.assert_role(caller, set(roles.STOCK_VIEW), action="view product QR codes")
         product = await product_repo.get_product(session, product_id)
@@ -489,7 +489,7 @@ async def queue_sticker_pdf(body: StickerRequest, uid: str = Depends(get_caller_
 async def sticker_pdf_url(job_id: UUID, uid: str = Depends(get_caller_uid)) -> dict:
     """Signed URL of a finished sticker PDF; 404 until the worker has stored it."""
     settings = get_settings()
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         await _manager(session, uid)
     key = qr_stickers.sticker_pdf_key(job_id)
     try:

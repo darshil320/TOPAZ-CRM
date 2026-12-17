@@ -29,7 +29,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import audit_repo
 from ..repositories import workshop_repo as repo
 from ..repositories import workshop_staff_repo as staff_repo
@@ -113,7 +113,7 @@ async def _appoint_lead(session, workshop_id: UUID, salesperson_id: UUID | None,
 async def list_workshops(active: bool = True, caller_uid: str = Depends(get_caller_uid)) -> dict:
     """All workshops (active by default) with `open_item_count`. Any active staff
     member may read — a workshop name carries no money."""
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         await authz.resolve_caller(session, caller_uid)
         rows = await repo.list_workshops(session, active_only=active)
     return {"workshops": rows}
@@ -222,7 +222,7 @@ async def my_workshops(caller_uid: str = Depends(get_caller_uid)) -> dict:
     `manager_salesperson_id = me` filter, which matched nothing for a sub-manager and
     left them staring at an empty queue.
     """
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         caller = await authz.resolve_caller(session, caller_uid)
         if caller.is_admin:
             rows = await repo.list_workshops(session, active_only=True)
@@ -247,7 +247,7 @@ async def list_all_staff(active: bool = True,
     Same audience as the per-workshop route: any active staff member. A name and the
     word 'lead' carry no money.
     """
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         await authz.resolve_caller(session, caller_uid)
         rosters = await staff_repo.list_staff_all(session, active_only=active)
     return {"rosters": rosters}
@@ -259,7 +259,7 @@ async def list_staff(workshop_id: UUID, active: bool = True,
     """The roster. Readable by any active staff member — a name and the word 'lead'
     carry no money, and the courier app shows the destination lead's phone so the
     driver can call ahead."""
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         await authz.resolve_caller(session, caller_uid)
         if await repo.get_workshop(session, workshop_id) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workshop not found")

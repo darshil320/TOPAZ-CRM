@@ -24,7 +24,7 @@ from fastapi import HTTPException
 
 from src.api import authz, media
 from src.repositories import media_repo
-from src.services import storage
+from src.services import media_cache, storage
 
 CALLER_UID = "34eefce2-6f6f-4a7e-a646-93b8748e3ee1"
 
@@ -45,6 +45,13 @@ def _row(*, media_id, key, thumb_key=None, status="ready", entity_type="order_it
         "created_at": "2026-08-05T00:00:00Z",
         "uploaded_at": "2026-08-05T00:00:00Z",
     }
+
+
+@pytest.fixture(autouse=True)
+def _fresh_media_cache():
+    media_cache.reset()
+    yield
+    media_cache.reset()
 
 
 @pytest.fixture
@@ -73,6 +80,8 @@ def wired(monkeypatch):
         return {k: state["signed"][k] for k in keys if k in state["signed"]}
 
     monkeypatch.setattr(media, "get_api_session", _session)
+
+    monkeypatch.setattr(media, "get_api_read_session", _session)
     monkeypatch.setattr(authz, "resolve_caller", _resolve_caller)
     monkeypatch.setattr(media_repo, "get_media_many", _get_media_many)
     monkeypatch.setattr(storage, "signed_urls_async", _signed_urls_async)
@@ -243,3 +252,76 @@ def test_media_ids_are_uuids_not_free_text():
         media.UrlsRequest(media_ids=["'; drop table media; --"])
     parsed = media.UrlsRequest(media_ids=[str(CALLER_UID)])
     assert parsed.media_ids == [UUID(CALLER_UID)]
+
+
+# ── caching (services/media_cache) ──────────────────────────────────────────
+def test_a_repeat_request_costs_no_query_and_no_sign(wired):
+    ids = [uuid4() for _ in range(2)]
+    wired["rows"] = [_row(media_id=i, key=f"{i}.jpg", thumb_key=f"{i}.t.jpg") for i in ids]
+    wired["signed"] = {f"{i}.t.jpg": f"https://signed/{i}" for i in ids}
+
+    first = _call(ids)
+    second = _call(ids)
+
+    assert second == first                      # same URLs: the phone's HTTP cache can use them
+    assert len(wired["row_queries"]) == 1       # rows read once
+    assert len(wired["sign_calls"]) == 1        # signed once
+
+
+def test_rows_without_a_thumbnail_are_always_re_read(wired):
+    i = uuid4()
+    wired["rows"] = [_row(media_id=i, key=f"{i}.jpg", thumb_key=None)]
+    wired["signed"] = {f"{i}.jpg": f"https://signed/{i}"}
+
+    _call([i])
+    _call([i])
+
+    # The thumbnail task writes thumb_key from another process; until it has, the row
+    # is still changing and must not be served from a cache.
+    assert len(wired["row_queries"]) == 2
+
+
+def test_only_the_uncached_ids_are_queried_and_signed(wired):
+    a, b = uuid4(), uuid4()
+    wired["rows"] = [_row(media_id=x, key=f"{x}.jpg", thumb_key=f"{x}.t.jpg") for x in (a, b)]
+    wired["signed"] = {f"{x}.t.jpg": f"https://signed/{x}" for x in (a, b)}
+
+    _call([a])
+    out = _call([a, b])
+
+    assert wired["row_queries"][1] == [b]
+    assert wired["sign_calls"][1] == [f"{b}.t.jpg"]
+    assert set(out["urls"]) == {str(a), str(b)}
+
+
+def test_a_cached_row_is_still_checked_against_the_callers_role(wired):
+    i = uuid4()
+    wired["rows"] = [_row(media_id=i, key=f"{i}.jpg", thumb_key=f"{i}.t.jpg", entity_type="customer")]
+    wired["signed"] = {f"{i}.t.jpg": f"https://signed/{i}"}
+
+    wired["role"] = "owner"
+    assert str(i) in _call([i])["urls"]          # owner sees it and it is now cached
+
+    wired["role"] = "workshop_manager"
+    assert _call([i])["urls"] == {}              # same cached row, role gate still applies
+
+
+def test_storage_failure_still_returns_what_was_cached(wired):
+    a, b = uuid4(), uuid4()
+    wired["rows"] = [_row(media_id=x, key=f"{x}.jpg", thumb_key=f"{x}.t.jpg") for x in (a, b)]
+    wired["signed"] = {f"{x}.t.jpg": f"https://signed/{x}" for x in (a, b)}
+    _call([a])
+
+    wired["sign_error"] = storage.StorageError("down")
+    out = _call([a, b])
+
+    assert set(out["urls"]) == {str(a)}          # cached one survives; b is a placeholder tile
+
+
+def test_storage_failure_with_nothing_cached_is_still_a_502(wired):
+    i = uuid4()
+    wired["rows"] = [_row(media_id=i, key=f"{i}.jpg", thumb_key=f"{i}.t.jpg")]
+    wired["sign_error"] = storage.StorageError("down")
+    with pytest.raises(HTTPException) as exc:
+        _call([i])
+    assert exc.value.status_code == 502

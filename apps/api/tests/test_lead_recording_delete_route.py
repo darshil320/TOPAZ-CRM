@@ -74,6 +74,8 @@ def wired(monkeypatch):
         return True
 
     monkeypatch.setattr(lead_recordings, "get_api_session", _session)
+
+    monkeypatch.setattr(lead_recordings, "get_api_read_session", _session)
     monkeypatch.setattr(authz, "resolve_caller", _resolve_caller)
     monkeypatch.setattr(
         lead_recordings, "lead_repo", type("M", (), {"get_lead": staticmethod(_get_lead)})

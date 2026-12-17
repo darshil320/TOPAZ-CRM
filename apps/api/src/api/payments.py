@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from ..config import get_settings
-from ..database import get_api_session
+from ..database import get_api_read_session, get_api_session
 from ..repositories import document_repo
 from ..repositories import payment_repo as repo
 from ..services import numbering, roles, storage
@@ -62,7 +62,7 @@ async def receipt_url(payment_id: UUID, caller_uid: str = Depends(get_caller_uid
     salesperson). 404 if the receipt hasn't been rendered yet.
     """
     settings = get_settings()
-    async with get_api_session() as session:
+    async with get_api_read_session() as session:
         row = await session.execute(
             text("SELECT customer_id FROM payments WHERE id = :id"), {"id": str(payment_id)}
         )
