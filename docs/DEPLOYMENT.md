@@ -80,6 +80,79 @@ there is nothing to set. If `DATABASE_URL` is ever repointed at Supabase's **tra
 pooler (port 6543), set `DB_DISABLE_PREPARED_STATEMENT_CACHE=true` at the same time; the
 deployed URL is the session pooler (5432), where the default is both safe and faster.
 
+### Latency pass 2 (2026-12-17) — measured, not guessed
+
+Where the time was going: the VPS (Falkenstein) is **~128ms** from the Supabase pooler
+(Mumbai) and every statement is a round trip. On the VPS, a one-query API request took
+**772ms**: `pool_pre_ping` (3 round trips on every checkout) + `BEGIN` + the query +
+`ROLLBACK`. The dashboard's Vercel functions ran in **`iad1` (Washington)**, so every
+Supabase query a page made crossed the planet to Mumbai and back.
+
+What changed (all independent — no migration, no coordination between them):
+
+- **`apps/dashboard/vercel.json` pins functions to `bom1`** (Mumbai, next to Supabase).
+  This is the biggest dashboard win. It takes effect on the next Vercel deploy; confirm
+  with `x-vercel-id: bom1::bom1::…` on a dynamic route (it was `bom1::iad1::…`). If the
+  Vercel project's *Settings → Functions → Function Region* is set, that wins over the file.
+- **`pool_pre_ping` removed**, replaced by an idle-gated ping: a pooled connection idle
+  for `DB_PING_IDLE_SECONDS` (default 60) is health-checked with ONE round trip before
+  reuse; a recently used one is handed out untouched. A dead socket is replaced
+  transparently (tested against the real pooler).
+- **`get_api_read_session()`** (AUTOCOMMIT, one round trip per statement) now backs the
+  28 read-only routes — media URL signing, the workshop queue, transfers, stage plan,
+  leads/lead notifications reads, challan/receipt/job-card URLs. Measured one-query
+  request: 772ms → 144ms. `tests/test_read_session_invariant.py` fails the build if any
+  of those routes ever gains a write. **A route that writes anything uses `get_api_session`.**
+- **`resolve_caller` is cached** per auth uid for `CALLER_CACHE_TTL_SECONDS` (default 30,
+  `0` disables). Trade-off, stated plainly: deactivating a staff member or changing their
+  role takes effect on API routes within that many seconds, not instantly. The JWT is still
+  verified on every call and a 403 is never cached.
+- **N+1s removed**: `GET /transfers/my` loaded each run's items with its own query, and
+  `GET /production/my-queue` loaded incoming transfers once per workshop (an owner has all
+  of them). Both are now one query.
+- **Dashboard auth**: middleware and `getSessionUser()` use `auth.getClaims()` (local
+  signature check against the cached ES256 JWKS) instead of `auth.getUser()` (a network
+  call to Supabase Auth on every request, including every link prefetch).
+- JWKS key-set cache lifetime 300s → 3600s (a refetch was a blocking cross-continent call).
+
+Deploy: API → `git pull && systemctl reload topaz` on the VPS (+ `smoke.sh`); dashboard →
+push to `main`. Neither needs the other. New optional env vars: `DB_PING_IDLE_SECONDS`,
+`CALLER_CACHE_TTL_SECONDS`.
+
+**Caching layers (same pass, all bounded, all expiring, all with an off switch):**
+
+| Layer | Where | Default | What it saves |
+|---|---|---|---|
+| Signed media URLs | API, `services/media_cache.py` | 1800s (`MEDIA_URL_CACHE_SECONDS`, clamped to half of `MEDIA_URL_TTL_SECONDS`) | A Storage sign round trip — and, because the URL is now **stable across page loads**, the phone's HTTP cache / the CDN can serve photos it already has (Storage sends ETag + Last-Modified but no Cache-Control; a fresh token per call made every URL unique, so every thumbnail was re-downloaded on every load) |
+| Media rows | API, same module | 60s (`MEDIA_ROW_CACHE_SECONDS`) | The rows query. **Only settled rows** (ready + thumbnail present) — the Celery thumbnail task writes from another process and cannot invalidate this one. Role checks run on every request against the cached row |
+| Production stage table | API, `production_repo.stage_defs` | 120s (`STAGE_DEFS_CACHE_SECONDS`) | One round trip on every stage write, the workshop queue and routing. Static config; changes by migration |
+| Caller (auth uid → role) | API, `authz.resolve_caller` | 30s (`CALLER_CACHE_TTL_SECONDS`) | One round trip per API request |
+| Per-user media URLs | Dashboard, `lib/media/urlCache.ts` | 10 min, 2000 entries | The whole Vercel → API hop on repeat views. **Keyed by user** so one person's answer is never served to another |
+
+Measured on the VPS against production data, 25 product photos through the real
+`/media/urls` route: **1841ms cold → 1ms warm**, 630ms with only the caller cached.
+
+Deliberately **not** cached: the public product page behind the QR stickers (its contract
+is "edits show on the very next scan", and a browser can flip `products.active` without
+touching the API, so the API cannot invalidate it) — it only got the cheap read session.
+Next's client router cache (`experimental.staleTimes.dynamic`) is also left at its default:
+several mutation paths (`quotes/shareActions`, lead audio, media) do not `revalidatePath`,
+so a non-zero value could show stale state after navigating back.
+
+All API caches are per process (one uvicorn worker today); if the API is ever run with
+`--workers N`, each worker holds its own and the TTL is the only invalidation.
+
+New skeletons (`loading.tsx`) for `/workshop`, `/delivery`, `/transit`, `/frontdesk` — they
+wait on the API/database and previously showed nothing on tap. The always-on Realtime
+websocket the shell opens on every screen now waits for browser idle instead of
+competing with first paint. (Aside, not changed: it subscribes to `public.visits`, which
+is not in the `supabase_realtime` publication, so visit alerts never arrive on it.)
+
+**Still on the table (infra, not code):** the API's floor is the 128ms-per-statement
+distance to Mumbai. A host in Singapore or India would cut every API call by half or
+more. Hetzner Cloud has a Singapore location; that is a server move + DNS + the Meta
+webhook URL staying the same domain — a deliberate call, not a drive-by change.
+
 ### Order cancellation mid-production — API before dashboard, no migration
 
 Cancelling was legal **only from `confirmed`**, and the `0024` denorm trigger flips an
