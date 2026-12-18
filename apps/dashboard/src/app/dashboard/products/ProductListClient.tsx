@@ -82,7 +82,7 @@ export default function ProductListClient({
       {canPrint && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ln bg-sf2 px-4 py-2.5">
           <label className="flex items-center gap-2 text-caption font-semibold text-t2">
-            <input type="checkbox" checked={allSelected} onChange={toggleAll} className="rounded-kbd border-ln" />
+            <input type="checkbox" checked={allSelected} onChange={toggleAll} className="h-5 w-5 rounded-kbd border-ln sm:h-4 sm:w-4" />
             {selectedIds.length > 0 ? `${selectedIds.length} selected` : "Select all on this page"}
           </label>
           {selectedIds.length > 0 && <StickerPrintForm productIds={selectedIds} label="Print stickers" />}
@@ -98,7 +98,7 @@ export default function ProductListClient({
                 checked={selected.has(p.id)}
                 onChange={() => toggle(p.id)}
                 aria-label={`Select ${p.name}`}
-                className="mt-1 shrink-0 rounded-kbd border-ln"
+                className="mt-1 h-5 w-5 shrink-0 rounded-kbd border-ln sm:h-4 sm:w-4"
               />
             )}
             {/* Phone: the name gets the whole width and the price/stock figures drop onto
@@ -153,7 +153,7 @@ export default function ProductListClient({
                 href={`/dashboard/products/${p.id}/edit`}
                 aria-label={`Edit ${p.name}`}
                 title="Edit"
-                className="flex h-9 w-9 shrink-0 items-center justify-center self-start rounded-md border border-ln bg-sf text-t2 hover:border-acc hover:text-t1 sm:self-center"
+                className="flex h-11 w-11 shrink-0 items-center justify-center self-start rounded-md sm:h-9 sm:w-9 border border-ln bg-sf text-t2 hover:border-acc hover:text-t1 sm:self-center"
               >
                 <Pencil className="h-3.5 w-3.5" strokeWidth={2} />
               </Link>

@@ -119,12 +119,12 @@ export default async function ProductsPage({ searchParams }: Props) {
               : `${count} product${count === 1 ? "" : "s"} across ${locations.length || "all"} locations`
           }
         />
-        <div className="flex items-center gap-2">
-          <Link href="/scan" className={buttonVariants({ variant: "secondary" })}>
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <Link href="/scan" className={`${buttonVariants({ variant: "secondary" })} min-h-11 flex-1 justify-center sm:min-h-0 sm:flex-none`}>
             <ScanLine className="h-3.5 w-3.5" strokeWidth={2} /> Scan
           </Link>
           {manage && (
-            <Link href="/dashboard/products/new" className={buttonVariants({ variant: "primary" })}>
+            <Link href="/dashboard/products/new" className={`${buttonVariants({ variant: "primary" })} min-h-11 flex-1 justify-center sm:min-h-0 sm:flex-none`}>
               <Plus className="h-3.5 w-3.5" strokeWidth={2} /> Add product
             </Link>
           )}
@@ -132,7 +132,7 @@ export default async function ProductsPage({ searchParams }: Props) {
       </div>
 
       <ListFilterBar
-        searchPlaceholder="Search name, SKU, category or sticker code…"
+        searchPlaceholder="Search name, SKU, category or code…"
         options={categories.map((c) => ({ id: c, label: c }))}
         allOptionLabel="All categories"
         filterParam="cat"
