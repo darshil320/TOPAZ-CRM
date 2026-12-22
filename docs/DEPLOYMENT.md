@@ -404,6 +404,11 @@ lists and the quote builder. Everything is additive and backward compatible.
    it BEFORE or AFTER the API/dashboard — neither depends on it, and the dashboard's only direct
    writes are those two columns. Idempotent. DELETE is deliberately untouched.
 
+**LIVE in prod since 2026-12-22:** `0058` + `0059` applied through the API container (dry-run first, `schema_migrations`
+rows in the same transaction; 245 products, none with an offer yet), API reloaded (`c75fecf`), Vercel `topaz-crm`
+deployed. Verified live: public route returns price/GST/offer, no HSN/SKU/stock/location/photo keys; a set with a
+deactivated part shows "Price on request"; in-container public read ~180 ms (was ~280 ms).
+
 6. **`0058_products_offer_price.sql`** — adds `products.offer_price` (GST-inclusive, optional, > 0; a set
    may carry one) and appends it to `product_prices`. Ship order: **0058 → API → dashboard** (the new API
    selects `offer_price`, so it 500s on the public QR route without the column; the dashboard reads it
