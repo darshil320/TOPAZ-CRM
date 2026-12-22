@@ -23,7 +23,17 @@ from pathlib import Path
 
 import psycopg2
 import pytest
-from tests.rls_support import DB_URL, as_anon, as_owner, as_role, as_service, as_sp1, seed_db
+
+from tests.rls_support import (
+    DB_URL,
+    OWNER_UID,
+    as_anon,
+    as_owner,
+    as_role,
+    as_service,
+    as_sp1,
+    seed_db,
+)
 
 ADMIN_ID, ADMIN_UID = "10000000-0000-0000-0000-0000000000e1", "a0000000-0000-0000-0000-0000000000e1"
 WM_ID, WM_UID = "10000000-0000-0000-0000-0000000000e2", "a0000000-0000-0000-0000-0000000000e2"
@@ -37,7 +47,7 @@ PENDING_0054 = (
     Path(__file__).resolve().parents[3]
     / "supabase/migrations_pending/0054_products_price_columns_staff_only.sql"
 )
-PRICE_COLUMNS = {"base_price", "gst_rate", "hsn"}
+PRICE_COLUMNS = {"base_price", "gst_rate", "hsn", "offer_price"}   # offer_price: 0058
 
 
 def _seed():
@@ -298,17 +308,174 @@ def as_front_desk():
     return as_role("authenticated", FD_UID)
 
 
-def test_front_desk_may_add_and_edit_products_directly():
-    """Cover photo and active toggle are direct browser writes (products_update)."""
+def test_front_desk_toggles_active_directly():
+    """The active toggle is a direct browser write (products_update). Since 0059 it is
+    one of only two — see the 0059 section for everything the browser can NOT write."""
     with as_front_desk() as cur:
-        cur.execute("insert into products (name) values ('Desk-made sofa')")
-        assert cur.rowcount == 1
         cur.execute("update products set active = false where id = %s", (PRODUCT,))
         assert cur.rowcount == 1
 
 
 @pytest.mark.parametrize("persona", [as_sp1, as_accounts, as_workshop])
 def test_other_staff_still_cannot_write_products(persona):
+    """RLS filters the row out, so the write is a silent no-op (rowcount 0)."""
     with persona() as cur:
-        cur.execute("update products set name = 'X' where id = %s", (PRODUCT,))
+        cur.execute("update products set active = false where id = %s", (PRODUCT,))
         assert cur.rowcount == 0
+
+
+# ─── 0059: the browser writes only `active` and the cover photo ───────────────
+#
+# Products are written through the API (service role, bypasses RLS and these grants), which
+# enforces the shape rules RLS cannot: a dining set is exactly one top + one base, a set has
+# >= 2 parts, kind/template allowlists. Before 0059 an owner/admin/front-desk JWT could
+# PATCH any column straight from PostgREST and walk around those rules (0055 had widened
+# the policies to the front desk). The only direct browser writes the dashboard makes are
+# the active toggle and the cover photo.
+
+BROWSER_WRITABLE = {"active", "primary_media_id"}
+MIGRATION_0059 = (
+    Path(__file__).resolve().parents[3]
+    / "supabase/migrations/0059_products_browser_writes_narrowed.sql"
+)
+ALL_WRITERS = [as_owner, as_admin, as_front_desk]
+
+
+@contextlib.contextmanager
+def staff_with_cover_photo(auth_uid):
+    """A staff JWT plus a finished photo of PRODUCT (inserted as the migration owner, then
+    the role switches). Everything rolls back."""
+    conn = psycopg2.connect(DB_URL)
+    conn.autocommit = False
+    cur = conn.cursor()
+    cur.execute(
+        "insert into media (entity_type, entity_id, kind, storage_key, mime, status)"
+        " values ('product', %s, 'reference', 'product/cover-0058.jpg', 'image/jpeg', 'ready')"
+        " returning id", (PRODUCT,))
+    media_id = cur.fetchone()[0]
+    cur.execute("set local role authenticated")
+    cur.execute("set local request.jwt.claims = %s",
+                (json.dumps({"role": "authenticated", "sub": auth_uid}),))
+    try:
+        yield cur, media_id
+    finally:
+        conn.rollback()
+        cur.close()
+        conn.close()
+
+
+def test_0059_authenticated_can_update_only_the_two_browser_columns():
+    """Asserted over EVERY column, so a column added later is caught here too."""
+    with as_service() as cur:
+        cur.execute(
+            "select column_name, has_column_privilege('authenticated', 'public.products',"
+            " column_name, 'UPDATE') from information_schema.columns"
+            " where table_schema = 'public' and table_name = 'products'")
+        writable = {name for name, ok in cur.fetchall() if ok}
+    assert writable == BROWSER_WRITABLE
+
+
+def test_0059_authenticated_cannot_insert_into_products():
+    with as_service() as cur:
+        cur.execute("select has_table_privilege('authenticated', 'public.products', 'INSERT'),"
+                    " has_any_column_privilege('authenticated', 'public.products', 'INSERT')")
+        assert cur.fetchone() == (False, False)
+
+
+@pytest.mark.parametrize("persona", ALL_WRITERS)
+def test_0059_a_staff_jwt_cannot_insert_a_product_from_the_browser(persona):
+    with persona() as cur, pytest.raises(psycopg2.errors.InsufficientPrivilege):
+        cur.execute("insert into products (name) values ('Desk-made sofa')")
+
+
+@pytest.mark.parametrize("assignment", [
+    "name = 'X'",
+    "kind = 'set', base_price = null",     # the bypass: turn a product into a set
+    "kind = 'dining_top'",
+    "sku = 'ZZ-1'",
+    "set_template = 'dining'",
+    "base_price = 1",
+    "gst_rate = 5",
+    "hsn = '1'",
+    "stock_status = 'out_of_stock'",
+    "description = 'x'",
+    "category = 'Chair'",
+    "qr_code = 'ABCDEFGH'",
+])
+@pytest.mark.parametrize("persona", ALL_WRITERS)
+def test_0059_a_staff_jwt_cannot_rewrite_a_product_from_the_browser(persona, assignment):
+    with persona() as cur, pytest.raises(psycopg2.errors.InsufficientPrivilege):
+        cur.execute(f"update products set {assignment} where id = %s", (PRODUCT,))
+
+
+@pytest.mark.parametrize("persona", ALL_WRITERS)
+def test_0059_active_write_still_works_and_keeps_the_qr(persona):
+    # `active = true`: an admin may reactivate but never deactivate (0052), and this test is
+    # about the column grant, not that rule. Deactivation by the front desk has its own test.
+    with as_service() as cur:
+        cur.execute("select qr_code, updated_at from products where id = %s", (PRODUCT,))
+        qr_before, stamped_before = cur.fetchone()
+    with persona() as cur:
+        cur.execute("update products set active = true where id = %s"
+                    " returning qr_code, updated_at", (PRODUCT,))
+        qr_after, stamped_after = cur.fetchone()
+    assert qr_after == qr_before
+    assert stamped_after > stamped_before, "trigger-set columns need no column grant"
+
+
+@pytest.mark.parametrize("uid", [OWNER_UID, FD_UID])
+def test_0059_cover_photo_write_still_works(uid):
+    with staff_with_cover_photo(uid) as (cur, media_id):
+        cur.execute("update products set primary_media_id = %s where id = %s returning id",
+                    (media_id, PRODUCT))
+        assert cur.fetchone() == (PRODUCT,)
+
+
+def test_0059_the_catalog_is_still_readable_by_staff():
+    with as_front_desk() as cur:
+        cur.execute("select name, qr_code, kind, set_template from products where id = %s", (PRODUCT,))
+        assert cur.fetchone()[0] == "Royal Sofa"
+        cur.execute("select base_price from product_prices where product_id = %s", (PRODUCT,))
+        assert cur.fetchone() == (42000,)
+
+
+def test_0059_the_backend_still_writes_every_column():
+    """The API connects as the table owner / service role — grants to `authenticated` do
+    not touch it."""
+    with as_service() as cur:
+        cur.execute("update products set name = 'Renamed', kind = 'standard' where id = %s"
+                    " returning name", (PRODUCT,))
+        assert cur.fetchone() == ("Renamed",)
+
+
+def test_0059_a_column_added_later_is_not_browser_writable():
+    """The safe default for a table that holds prices and shape rules."""
+    with as_service() as cur:
+        cur.execute("alter table products add column zz_future text")
+        cur.execute("select has_column_privilege('authenticated', 'public.products',"
+                    " 'zz_future', 'UPDATE')")
+        assert cur.fetchone() == (False,)
+
+
+def test_0059_still_holds_once_the_pending_price_lockdown_is_applied():
+    with with_0054(FD_UID) as cur:
+        cur.execute("update products set active = false where id = %s returning id", (PRODUCT,))
+        assert cur.fetchone() == (PRODUCT,)
+    with with_0054(FD_UID) as cur, pytest.raises(psycopg2.errors.InsufficientPrivilege):
+        cur.execute("update products set kind = 'set' where id = %s", (PRODUCT,))
+
+
+def test_0059_the_migration_can_be_applied_twice():
+    conn = psycopg2.connect(DB_URL)
+    conn.autocommit = False
+    try:
+        with conn.cursor() as cur:
+            cur.execute(MIGRATION_0059.read_text())
+            cur.execute(MIGRATION_0059.read_text())
+            cur.execute("select count(*) from information_schema.columns c where"
+                        " c.table_schema='public' and c.table_name='products' and"
+                        " has_column_privilege('authenticated','public.products',c.column_name,'UPDATE')")
+            assert cur.fetchone() == (2,)
+    finally:
+        conn.rollback()
+        conn.close()

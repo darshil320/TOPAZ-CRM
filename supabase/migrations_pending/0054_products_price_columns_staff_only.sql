@@ -2,7 +2,7 @@
 --
 -- REQUIRES 0056 and 0057 (it grants products.kind / sku / set_template, which they
 -- create). Promote it under a number that sorts AFTER 0057 — e.g. `git mv` to
--- 0058_products_price_columns_staff_only.sql — or `supabase db push` / `db reset` / pgtest
+-- 0060_products_price_columns_staff_only.sql (0058/0059 are taken) — or `supabase db push` / `db reset` / pgtest
 -- apply it before the columns exist and fail on the grant.
 --
 -- GATE: do NOT promote until the dashboard build that reads prices from the
@@ -17,8 +17,8 @@
 -- the direct one away. RLS cannot hide a column, so this is a column-level grant:
 -- SELECT on the table goes, SELECT on every non-price column comes back.
 --
--- Writes are untouched (INSERT/UPDATE/DELETE stay table-level and RLS-gated, 0013 /
--- 0052). product_prices keeps working because it runs with the owner's rights.
+-- Writes are untouched here (0059 narrows them to products.active / primary_media_id,
+-- RLS-gated; DELETE stays table-level, 0013 / 0052). product_prices keeps working because it runs with the owner's rights.
 -- The API is unaffected — it is not `authenticated`.
 --
 -- ADDING A COLUMN TO products AFTER THIS: it is NOT readable by the browser until it
