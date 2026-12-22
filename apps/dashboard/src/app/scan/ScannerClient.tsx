@@ -12,7 +12,7 @@
 import { useCallback, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Flashlight, FlashlightOff, Loader2, RotateCcw, X } from "lucide-react";
+import { CheckCircle2, Flashlight, FlashlightOff, Loader2, RotateCcw, X } from "lucide-react";
 import { useQrScanner } from "@/lib/scan/useQrScanner";
 import { extractProductCode, normalizeProductCode, productPath } from "@/lib/scan/productCode";
 
@@ -163,7 +163,7 @@ function StatusLine({
 }) {
   if (status === "error") return null;
   const text = opening
-    ? `Opening ${opening}…`
+    ? `Scanned ${opening} — opening…`
     : hint ?? (status === "starting" ? "Starting camera…" : "Point at the QR sticker");
   const busy = opening !== null || status === "starting";
   return (
@@ -172,8 +172,9 @@ function StatusLine({
       aria-live="polite"
       className="mx-auto flex w-fit items-center gap-2 rounded-pill bg-black/60 px-3 py-1.5 text-caption font-semibold backdrop-blur"
     >
-      {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+      {opening && <CheckCircle2 className="h-4 w-4 text-pos" aria-hidden />}
       {text}
+      {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
     </p>
   );
 }

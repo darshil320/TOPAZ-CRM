@@ -99,7 +99,14 @@ See [`docs/MONOREPO.md`](docs/MONOREPO.md) for the prototype→production reuse 
   code never changes on edit or on conversion to a set (DB trigger + not an editable
   column, both tested). Sets have no standalone stock, so nothing is deducted for them
   either; quoting a dining set expands to the 0056 combo, a custom set to plain lines.
-  `0054` is still pending; when promoted it must be numbered **`0058`** (it also grants `set_template`).
+  Browser writes to `products` are narrowed by `0059`: `authenticated` may update only `active` and
+  `primary_media_id` and cannot insert — everything else goes through the API (service role), so the
+  API's shape rules (dining = top + base, ≥ 2 parts, template allowlist) cannot be bypassed from
+  PostgREST. A new `products` column is NOT browser-writable until a migration grants it.
+  Customer QR page (`0058`, 2026-12-22 client decision): customers now see price incl. GST, the
+  GST breakdown and a "View offer" pop-up (`products.offer_price`, GST-inclusive, optional; a set may
+  have one). They still never see HSN, SKU, stock, location or photos (API allowlist + tests).
+  `0054` is still pending; when promoted it must be numbered **`0060`** (it also grants `set_template`).
 - Consent withdrawal has no UI/API path yet; the DB cascade trigger
   (`cascade_on_consent_withdrawal`) purges `face_embeddings` but the Storage face-crop
   files are not purged by any app code — finish this before go-live (DPDPA risk).

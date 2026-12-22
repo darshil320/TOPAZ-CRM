@@ -33,7 +33,7 @@ import {
   type StockStatus,
 } from "@/lib/products/types";
 import { Field, INPUT, Section } from "./formParts";
-import { PriceSection, StockSection } from "./ProductFormSections";
+import { OfferSection, PriceSection, StockSection } from "./ProductFormSections";
 import PendingPhotos, { toPending, type PendingPhoto } from "./PendingPhotos";
 import SetPartsEditor from "./SetPartsEditor";
 import TypePicker from "./TypePicker";
@@ -289,6 +289,7 @@ export default function ProductForm({
       </Section>
 
       {!isSetType && <PriceSection form={form} set={set} />}
+      <OfferSection form={form} set={set} isSet={isSetType} />
       {!isSetType && (
         <StockSection
           form={form}

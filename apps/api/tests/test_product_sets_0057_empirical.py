@@ -281,31 +281,8 @@ def test_set_membership_lookups():
     run(scenario)
 
 
-def test_public_parts_carry_the_allowlist_and_nothing_else():
-    async def scenario(s):
-        parent = await _make(s, "Set", "set", base_price=None, description="Matching pair")
-        top = await _make(s, "Marble Top", "dining_top", "PP-T", category="Dining", dimensions="180 x 90",
-                          material="Marble", finish="Polished", base_price=Decimal(35000))
-        await product_repo.replace_components(s, parent, [{"child_id": top, "role": "top", "quantity": 1}])
-        parts = await product_repo.get_public_parts(s, await _qr(s, parent))
-        assert parts == [{
-            "role": "top", "quantity": 1, "name": "Marble Top", "category": "Dining", "description": None,
-            "sizes": None, "dimensions": "180 x 90", "material": "Marble", "finish": "Polished"}]
-        flat = repr(parts)
-        assert "35000" not in flat and "PP-T" not in flat
-    run(scenario)
-
-
-def test_public_parts_hide_a_deactivated_part():
-    async def scenario(s):
-        parent = await _make(s, "Set", "set", base_price=None)
-        gone = await _make(s, "Retired")
-        live = await _make(s, "Live")
-        await product_repo.replace_components(s, parent, [
-            {"child_id": gone, "role": "a", "quantity": 1}, {"child_id": live, "role": "b", "quantity": 1}])
-        await s.execute(text("update products set active=false where id=:i"), {"i": str(gone)})
-        assert [p["name"] for p in await product_repo.get_public_parts(s, await _qr(s, parent))] == ["Live"]
-    run(scenario)
+# The public read of a set's parts (prices included since 0058) is pinned in
+# tests/test_offer_price_0058_empirical.py.
 
 
 # ─── concurrency ─────────────────────────────────────────────────────────────
@@ -390,6 +367,9 @@ def test_the_migration_can_be_applied_twice():
     conn = psycopg2.connect(RLS_DB_URL)
     try:
         with conn.cursor() as cur:
+            # 0058 appended offer_price to product_prices; `create or replace view` cannot
+            # shrink it, so 0057's narrower definition is replayed on a fresh view.
+            cur.execute("drop view if exists product_prices")
             cur.execute(sql)
             cur.execute("select count(*) from product_components")
     finally:

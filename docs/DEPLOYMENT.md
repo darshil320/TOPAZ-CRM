@@ -392,9 +392,25 @@ lists and the quote builder. Everything is additive and backward compatible.
    builds keep working: `kind` defaults to `standard`, `sku` is optional for standard products.
 3. **Deploy the dashboard** (push to `main`).
 4. **`0054` (still pending) now also grants `kind, sku, set_template`** to `authenticated`, so
-   it requires 0056 + 0057 and must be promoted as **`0058_…`** (see its header + the pending README). Its test
+   it requires 0056 + 0057 and must be promoted as **`0060_…`** (0058/0059 took the next numbers; see its header +
+   the pending README). Its test
    (`test_0054_every_non_price_column_stays_readable`) fails if a products column is ever
    missing from that grant. Promote it only per its own gate.
+
+5. **`0059_products_browser_writes_narrowed.sql`** — the browser (`authenticated`) may now UPDATE only
+   `products.active` and `products.primary_media_id` and cannot INSERT; every other write goes through
+   the API, which bypasses these grants (it connects as the table owner). Closes the gap where an
+   owner/admin/front-desk JWT could PATCH `kind`, prices or set shape straight from PostgREST. Apply
+   it BEFORE or AFTER the API/dashboard — neither depends on it, and the dashboard's only direct
+   writes are those two columns. Idempotent. DELETE is deliberately untouched.
+
+6. **`0058_products_offer_price.sql`** — adds `products.offer_price` (GST-inclusive, optional, > 0; a set
+   may carry one) and appends it to `product_prices`. Ship order: **0058 → API → dashboard** (the new API
+   selects `offer_price`, so it 500s on the public QR route without the column; the dashboard reads it
+   through `product_prices`). From this release customers who scan a sticker see the price incl. GST,
+   the `₹base + n% GST` breakdown and a "View offer" sheet (offer price + saving, or "ask the nearest
+   salesperson" when none is set). Still never HSN, SKU, stock, location or photos. The public read is
+   now ONE SQL statement (product + parts via `json_agg`) instead of two (~130 ms less per scan).
 
 Guarantees worth knowing: a part cannot change type while a combo line uses it
 (`products_guard_kind`, also checked in the API); the ledger is append-only

@@ -64,6 +64,14 @@ const ProductInputSchema = z
       .trim()
       .refine((v) => v === "" || (/^\d+(\.\d{1,2})?$/.test(v) && Number(v) <= 9_999_999_999), "Price must be a positive amount, e.g. 42000")
       .transform((v) => (v === "" ? null : v)),
+    offer_price: z
+      .string()
+      .trim()
+      .refine(
+        (v) => v === "" || (/^\d+(\.\d{1,2})?$/.test(v) && Number(v) > 0 && Number(v) <= 9_999_999_999),
+        "Offer price must be a positive amount incl. GST, e.g. 45000",
+      )
+      .transform((v) => (v === "" ? null : v)),
     gst_rate: z
       .string()
       .trim()

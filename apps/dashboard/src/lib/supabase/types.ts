@@ -934,6 +934,8 @@ export type Database = {
           sku: string | null
           /** 'dining' | null — only meaningful when kind = 'set' (0057). */
           set_template: string | null
+          /** GST-inclusive customer offer (0058). */
+          offer_price: number | null
         }
         Insert: {
           active?: boolean
@@ -957,6 +959,7 @@ export type Database = {
           kind?: string
           sku?: string | null
           set_template?: string | null
+          offer_price?: number | null
         }
         Update: {
           active?: boolean
@@ -979,6 +982,7 @@ export type Database = {
           kind?: string
           sku?: string | null
           set_template?: string | null
+          offer_price?: number | null
         }
         Relationships: [
           {
@@ -2160,6 +2164,8 @@ export type Database = {
           finish: string | null
           /** 'dining' | null (0057). */
           set_template: string | null
+          /** GST-inclusive customer offer (0058). */
+          offer_price: number | null
         }
         Relationships: []
       }

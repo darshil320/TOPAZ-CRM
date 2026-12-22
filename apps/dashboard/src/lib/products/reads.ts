@@ -54,13 +54,18 @@ export async function pricesFor(
   if (!canViewPrices(role) || productIds.length === 0) return new Map();
   const { data, error } = await supabase
     .from("product_prices")
-    .select("product_id, base_price, gst_rate, hsn")
+    .select("product_id, base_price, gst_rate, hsn, offer_price")
     .in("product_id", productIds);
   if (error) console.error("product_prices read failed", error);
   return new Map(
     (data ?? []).map((p) => [
       p.product_id,
-      { base_price: p.base_price, gst_rate: Number(p.gst_rate), hsn: p.hsn },
+      {
+        base_price: p.base_price,
+        gst_rate: Number(p.gst_rate),
+        hsn: p.hsn,
+        offer_price: p.offer_price == null ? null : Number(p.offer_price),
+      },
     ]),
   );
 }

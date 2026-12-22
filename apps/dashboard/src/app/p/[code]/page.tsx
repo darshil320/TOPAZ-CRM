@@ -4,13 +4,13 @@ import { ExternalLink, ScanLine } from "lucide-react";
 import { getCurrentSalesperson } from "@/lib/auth";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getStaffProduct } from "@/lib/products/reads";
-import { loadPublicProduct, type PublicProduct } from "@/lib/products/publicRead";
+import { loadPublicProduct } from "@/lib/products/publicRead";
 import { getStaffSetExtras, type StaffSetExtras } from "@/lib/products/setReads";
 import { normalizeProductCode } from "@/lib/scan/productCode";
 import type { StaffProduct } from "@/lib/products/types";
 import ProductPhotos from "@/components/products/ProductPhotos";
 import ProductSpecs from "@/components/products/ProductSpecs";
-import PublicParts from "@/components/products/PublicParts";
+import CustomerProductView from "@/components/products/CustomerProductView";
 import SetPartsSection from "@/components/products/SetPartsSection";
 import StaffProductPanel from "@/components/products/StaffProductPanel";
 import UsedInSets from "@/components/products/UsedInSets";
@@ -21,12 +21,13 @@ import UsedInSets from "@/components/products/UsedInSets";
  *   signed-in staff → the staff view (price/GST/stock/location as their role allows),
  *                     read under their own RLS session;
  *   everyone else   → the customer view, fetched server-side from the API's public,
- *                     column-allowlisted route.
+ *                     column-allowlisted route: details, price incl. GST and the
+ *                     "View offer" pop-up (prices public since 2026-12-22).
  *
- * The customer branch never queries Supabase and never receives a price — there is
- * nothing to find in the page source, the RSC payload or the network tab, and the
- * API it calls cannot return one (api/public_products.py). This is a server
- * component: no product data is fetched from the browser at all.
+ * The customer branch never queries Supabase and never receives HSN, SKU, stock, a
+ * location or a photo — there is nothing to find in the page source, the RSC payload or
+ * the network tab, and the API it calls cannot return one (api/public_products.py).
+ * This is a server component: no product data is fetched from the browser at all.
  *
  * Never cached: the response depends on who is asking. A cached staff render served
  * to a customer would be exactly the leak this page exists to prevent.
@@ -66,7 +67,7 @@ export default async function ProductTagPage({ params, searchParams }: Props) {
   return (
     <PublicShell>
       {result.status === "ok" ? (
-        <PublicView product={result.product} />
+        <CustomerProductView product={result.product} />
       ) : result.status === "not_found" ? (
         <Missing code={code} />
       ) : (
@@ -95,21 +96,6 @@ function PublicShell({ children }: { children: React.ReactNode }) {
         {children}
       </div>
     </div>
-  );
-}
-
-function PublicView({ product }: { product: PublicProduct }) {
-  return (
-    <>
-      <div className="rounded-card border border-ln bg-sf p-4 shadow-sh space-y-3">
-        <h1 className="text-title text-t1">{product.name}</h1>
-        <ProductSpecs product={product} />
-      </div>
-      <PublicParts parts={product.parts} />
-      <p className="pb-4 text-center text-caption text-t3">
-        Ask any Topaz team member for pricing and availability.
-      </p>
-    </>
   );
 }
 

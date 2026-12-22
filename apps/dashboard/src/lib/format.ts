@@ -8,6 +8,14 @@ const INR = new Intl.NumberFormat("en-IN", {
 });
 
 /** Format a rupee amount. Accepts number or numeric string; falls back to ₹0.00. */
+const INR_WHOLE = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+
+/** Customer-facing rupees: "₹49,560" for a whole amount, "₹1,119.99" otherwise. */
+export function formatRupees(value: number): string {
+  if (!Number.isFinite(value)) return formatINR(0);
+  return Number.isInteger(value) ? INR_WHOLE.format(value) : formatINR(value);
+}
+
 export function formatINR(value: number | string | null | undefined): string {
   const n = typeof value === "string" ? Number(value) : value ?? 0;
   return INR.format(Number.isFinite(n as number) ? (n as number) : 0);

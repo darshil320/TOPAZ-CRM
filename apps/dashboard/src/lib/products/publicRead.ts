@@ -4,8 +4,9 @@
  * Server-only, and deliberately not Supabase: a customer has no session, and `anon`
  * holds no privilege on the catalog (0053). The API's public route selects an
  * allowlist of columns; this module then parses the reply through a schema that knows
- * only those fields, so even a misbehaving API could not put a price into the page —
- * zod drops every key it does not declare. No photos: customers see text details only.
+ * only those fields, so even a misbehaving API could not put HSN, SKU, stock or a location
+ * into the page — zod drops every key it does not declare. Prices (price excl. GST, GST rate,
+ * GST-inclusive offer) are public since 2026-12-22. No photos: customers see text only.
  */
 import { z } from "zod";
 
@@ -13,9 +14,13 @@ const SERVER_API = process.env.TOPAZ_API_URL ?? "http://localhost:8000";
 const TIMEOUT_MS = 8_000;
 
 /** One part of a set. Same rule as the product: only these customer-safe fields are declared. */
+const money = () => z.number().nonnegative().nullable().optional();
+
 const PublicPartSchema = z.object({
   role: z.string(),
   quantity: z.number().int().min(1).default(1),
+  base_price: money(),
+  gst_rate: money(),
   name: z.string(),
   category: z.string().nullable().optional(),
   description: z.string().nullable().optional(),
@@ -34,7 +39,12 @@ const PublicProductSchema = z.object({
   dimensions: z.string().nullable().optional(),
   material: z.string().nullable().optional(),
   finish: z.string().nullable().optional(),
-  /** The parts of a set (0057); empty for every other product. No price, stock, SKU or photos. */
+  /** Excl. GST; always null for a set (priced by its parts). */
+  base_price: money(),
+  gst_rate: money(),
+  /** GST-inclusive (0058); null = "ask a salesperson". */
+  offer_price: money(),
+  /** The parts of a set (0057), each with its own price; empty otherwise. No stock, SKU or photos. */
   parts: z.array(PublicPartSchema).default([]),
 });
 

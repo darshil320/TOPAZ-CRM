@@ -83,6 +83,10 @@ class ProductSave(BaseModel):
     finish: str | None = Field(default=None, max_length=200)
     base_price: Decimal | None = Field(default=None, ge=0, le=Decimal("9999999999.99"))
     gst_rate: Decimal = Field(default=Decimal(18), ge=0, le=Decimal("99.99"))
+    # GST-INCLUSIVE offer customers see behind "View offer" on the QR page (0058). A set
+    # may carry one too (it has no base price, but can be offered at one price).
+    offer_price: Decimal | None = Field(default=None, gt=0, le=Decimal("9999999999.99"),
+                                        decimal_places=2)
     hsn: str = Field(default="9403", pattern=r"^[0-9]{4,8}$")
     unit: str = Field(default="nos", min_length=1, max_length=20)
     stock_status: StockStatus = "in_stock"
@@ -126,6 +130,17 @@ class ProductSave(BaseModel):
         if self.kind != product_sets.SET and self.components is not None:
             raise ValueError("A product that is not a set cannot have parts — only a set can")
         product_sets.check_template(self.kind, self.set_template)
+        return self
+
+    @model_validator(mode="after")
+    def _offer_below_regular(self):
+        """An offer at or above the regular price incl. GST is a typo, not an offer. A set's
+        regular price lives on its parts, so the dashboard warns for sets instead."""
+        if self.offer_price is None or self.base_price is None or self.kind == product_sets.SET:
+            return self
+        regular = (self.base_price * (1 + self.gst_rate / 100)).quantize(Decimal("0.01"))
+        if self.offer_price >= regular:
+            raise ValueError(f"The offer price must be lower than the regular price incl. GST (₹{regular})")
         return self
 
     @model_validator(mode="after")

@@ -96,6 +96,8 @@ export interface ProductPrice {
   base_price: number | null;
   gst_rate: number;
   hsn: string;
+  /** GST-inclusive offer customers see behind "View offer" (0058); null = none set. */
+  offer_price: number | null;
 }
 
 export interface ProductPhoto {
@@ -148,6 +150,8 @@ export interface ProductInput {
   finish: string;
   base_price: string;
   gst_rate: string;
+  /** GST-inclusive customer offer, as typed; "" = none. */
+  offer_price: string;
   hsn: string;
   unit: string;
   stock_status: StockStatus;

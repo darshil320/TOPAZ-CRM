@@ -4,63 +4,65 @@ the transaction.
 ─── THE PUBLIC READ IS AN ALLOWLIST ─────────────────────────────────────────────
 `get_public_by_code` serves the customer-facing QR page through an unauthenticated
 route, on the service-role connection where RLS does not apply. So the SELECT itself
-is the boundary: it names PUBLIC_COLUMNS and nothing else, and never joins stock or
-locations. Price, GST, HSN, stock and location are not fetched, so no later bug can
-serialise them. tests/test_product_public.py pins the query text.
+is the boundary: it names PUBLIC_COLUMNS + PUBLIC_PRICE_COLUMNS and nothing else, and
+never joins stock, locations or media. HSN, SKU, stock and location are not fetched, so no
+later bug can serialise them. (Price, GST rate and the offer price are public since
+2026-12-22.) tests/test_product_public.py pins the query text.
 """
 
+import json
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# Exactly what a customer may see about a product. Adding a column here publishes it
-# to anyone holding a sticker — it needs the same sign-off as a change to the page.
+# The details a customer may see about a product (and about each part of a set).
+# Adding a column here publishes it to anyone holding a sticker — it needs the same
+# sign-off as a change to the page.
 PUBLIC_COLUMNS: tuple[str, ...] = (
     "name", "category", "description", "sizes", "dimensions", "material", "finish",
 )
+# Prices became public on 2026-12-22 (client decision): price + GST rate, and the
+# GST-inclusive offer price (0058). HSN, SKU, stock, location and photos stay private.
+PUBLIC_PRICE_COLUMNS: tuple[str, ...] = ("base_price", "gst_rate", "offer_price")
+# A part shows its own price; an offer belongs to the set as a whole.
+PUBLIC_PART_PRICE_COLUMNS: tuple[str, ...] = ("base_price", "gst_rate")
 
 # Columns the admin form writes. qr_code is absent on purpose — the DB assigns it and
 # refuses to change it (0053).
 EDITABLE_COLUMNS: tuple[str, ...] = (
     "name", "category", "description", "sizes", "dimensions", "material", "finish",
     "hsn", "gst_rate", "base_price", "unit", "stock_status", "kind", "sku", "set_template",
+    "offer_price",
 )
 
-# No photos: the client decided customers see text details only (2026-11-19), so the
-# public query does not even read the media registry.
+_PART_FIELDS = ", ".join(
+    ["'role', pc.role", "'quantity', pc.quantity"]
+    + [f"'{c}', c.{c}" for c in (*PUBLIC_COLUMNS, *PUBLIC_PART_PRICE_COLUMNS)]
+)
+
+# ONE statement for the product and a set's parts: the QR page has a 1-2 s budget from
+# scan, and every statement costs ~128 ms from the VPS to the database. An allowlist on
+# both levels; never joins stock, locations or media (customers see no photos — client
+# decision 2026-11-19). A retired part is hidden.
 PUBLIC_PRODUCT_SQL = (
     "SELECT p.qr_code AS code, "
-    + ", ".join(f"p.{c}" for c in PUBLIC_COLUMNS)
-    + " FROM products p WHERE p.qr_code = :code AND p.active = true"
+    + ", ".join(f"p.{c}" for c in (*PUBLIC_COLUMNS, *PUBLIC_PRICE_COLUMNS))
+    + ", COALESCE((SELECT json_agg(json_build_object(" + _PART_FIELDS + ") ORDER BY pc.sort, c.name)"
+    " FROM product_components pc JOIN products c ON c.id = pc.child_id"
+    " WHERE pc.parent_id = p.id AND c.active = true), '[]'::json) AS parts"
+    " FROM products p WHERE p.qr_code = :code AND p.active = true"
 )
 
 
 async def get_public_by_code(session: AsyncSession, code: str) -> dict | None:
-    """The customer view of an ACTIVE product, or None."""
+    """The customer view of an ACTIVE product — with its parts if it is a set — or None."""
     result = await session.execute(text(PUBLIC_PRODUCT_SQL), {"code": code})
     row = result.mappings().first()
-    return None if row is None else dict(row)
-
-
-# A set's parts, as a customer sees them: the same allowlist as a product, plus the role
-# and quantity. No price, SKU, stock, location or photo — and a retired part is hidden.
-PUBLIC_PARTS_SQL = (
-    "SELECT pc.role, pc.quantity, "
-    + ", ".join(f"c.{col}" for col in PUBLIC_COLUMNS)
-    + " FROM product_components pc"
-    " JOIN products p ON p.id = pc.parent_id"
-    " JOIN products c ON c.id = pc.child_id"
-    " WHERE p.qr_code = :code AND p.active = true AND c.active = true"
-    " ORDER BY pc.sort, c.name"
-)
-
-
-async def get_public_parts(session: AsyncSession, code: str) -> list[dict]:
-    """The customer view of the parts of the ACTIVE set whose sticker code is `code`
-    (empty for a product that is not a set)."""
-    result = await session.execute(text(PUBLIC_PARTS_SQL), {"code": code})
-    return [dict(r) for r in result.mappings().all()]
+    if row is None:
+        return None
+    parts = row["parts"]
+    return {**row, "parts": json.loads(parts) if isinstance(parts, str) else list(parts or [])}
 
 
 async def get_product(session: AsyncSession, product_id: UUID) -> dict | None:

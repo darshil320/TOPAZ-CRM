@@ -36,6 +36,7 @@ export default function StaffProductPanel({ product }: { product: StaffProduct }
       </div>
 
       {!set && product.price && <PriceBlock price={product.price} unit={product.unit} />}
+      {product.price?.offer_price != null && <OfferLine offer={product.price.offer_price} />}
       {!set && product.stock && <StockBlock product={product} />}
     </div>
   );
@@ -49,6 +50,16 @@ function PriceBlock({ price, unit }: { price: NonNullable<StaffProduct["price"]>
       <Metric label={`Price${unit ? ` / ${unit}` : ""}`} value={base == null ? "On request" : formatINR(base)} />
       <Metric label="GST" value={`${price.gst_rate}%`} sub={`HSN ${price.hsn}`} />
       <Metric label="Incl. GST" value={withGst == null ? "—" : formatINR(withGst)} />
+    </div>
+  );
+}
+
+/** The GST-inclusive offer customers see behind "View offer" on the QR page (0058). */
+function OfferLine({ offer }: { offer: number }) {
+  return (
+    <div className="flex items-center justify-between rounded-card border border-ln bg-sf px-3 py-2.5">
+      <span className="text-label-sm uppercase text-t3">Customer offer · incl. GST</span>
+      <span className="font-mono text-section font-semibold tabular-nums text-pos">{formatINR(offer)}</span>
     </div>
   );
 }

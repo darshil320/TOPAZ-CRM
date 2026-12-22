@@ -24,7 +24,8 @@ from src.repositories import product_repo
 DB_URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DB_URL, reason="needs TEST_DATABASE_URL (run via pgtest.sh)")
 
-FORBIDDEN = {"base_price", "gst_rate", "hsn", "stock", "stock_status", "quantity", "location_id", "id"}
+# Price + GST rate + offer price are public since 2026-12-22 (0058); these never are.
+FORBIDDEN = {"hsn", "sku", "stock", "stock_status", "quantity", "location_id", "id", "kind", "set_template"}
 
 
 def run(scenario):
@@ -78,7 +79,7 @@ def test_public_read_is_the_allowlist_and_nothing_else():
         row = await product_repo.get_public_by_code(session, created["qr_code"])
         assert row["name"] == "Royal Sofa" and row["dimensions"] == "84 x 36 x 32 in"
         assert not set(row) & FORBIDDEN
-        assert set(row) == {"code", *product_repo.PUBLIC_COLUMNS}
+        assert set(row) == {"code", "parts", *product_repo.PUBLIC_COLUMNS, *product_repo.PUBLIC_PRICE_COLUMNS}
     run(scenario)
 
 
