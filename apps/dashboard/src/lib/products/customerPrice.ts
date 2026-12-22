@@ -13,6 +13,8 @@ export interface PricedProduct {
   gst_rate?: number | null;
   offer_price?: number | null;
   parts: readonly PricedPart[];
+  /** False when a part of the set is hidden: the visible parts do not add up to its price. */
+  parts_complete?: boolean;
 }
 
 export interface PricedPart {
@@ -83,6 +85,10 @@ export function customerPricing(product: PricedProduct): CustomerPricing {
   const offer = isNum(product.offer_price) ? product.offer_price : null;
   if (product.parts.length > 0) {
     const set = setPricing(product.parts);
+    if (product.parts_complete === false) {
+      // Never present a partial sum as the set price — "on request" instead.
+      return { ...set, regular: null, base: null, gstRate: null, offer, saving: null };
+    }
     return { ...set, offer, saving: savingOf(set.regular, offer) };
   }
   const regular = inclGst(product.base_price, product.gst_rate);

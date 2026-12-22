@@ -46,6 +46,8 @@ const PublicProductSchema = z.object({
   offer_price: money(),
   /** The parts of a set (0057), each with its own price; empty otherwise. No stock, SKU or photos. */
   parts: z.array(PublicPartSchema).default([]),
+  /** False when a part of the set is hidden — the parts shown do not add up to its price. */
+  parts_complete: z.boolean().default(true),
 });
 
 export type PublicPart = z.infer<typeof PublicPartSchema>;

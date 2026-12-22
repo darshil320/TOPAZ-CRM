@@ -50,7 +50,11 @@ PUBLIC_PRODUCT_SQL = (
     + ", ".join(f"p.{c}" for c in (*PUBLIC_COLUMNS, *PUBLIC_PRICE_COLUMNS))
     + ", COALESCE((SELECT json_agg(json_build_object(" + _PART_FIELDS + ") ORDER BY pc.sort, c.name)"
     " FROM product_components pc JOIN products c ON c.id = pc.child_id"
-    " WHERE pc.parent_id = p.id AND c.active = true), '[]'::json) AS parts"
+    " WHERE pc.parent_id = p.id AND c.active = true), '[]'::json) AS parts,"
+    # False when a part is hidden (deactivated): the visible parts then do NOT add up to
+    # the set's price, so the page must not show their sum as one.
+    " NOT EXISTS (SELECT 1 FROM product_components pc2 JOIN products c2 ON c2.id = pc2.child_id"
+    " WHERE pc2.parent_id = p.id AND c2.active = false) AS parts_complete"
     " FROM products p WHERE p.qr_code = :code AND p.active = true"
 )
 

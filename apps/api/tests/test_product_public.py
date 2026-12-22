@@ -115,7 +115,7 @@ def test_public_sql_only_serves_active_products():
 
 def test_response_model_is_exactly_the_allowlist():
     fields = set(public_products.PublicProduct.model_fields)
-    assert fields == {"code", "parts", *product_repo.PUBLIC_COLUMNS, *PRICES}
+    assert fields == {"code", "parts", "parts_complete", *product_repo.PUBLIC_COLUMNS, *PRICES}
     assert not fields & set(FORBIDDEN)
 
 
@@ -239,3 +239,14 @@ def test_every_404_is_a_fresh_exception():
     first, second = public_products._not_found(), public_products._not_found()
     assert first is not second
     assert first.status_code == 404 and first.detail == "Product not found"
+
+
+def test_a_set_with_a_hidden_part_says_so(wired, client):
+    """The visible parts of such a set do not add up to its price — the page must not
+    present their sum as the set price."""
+    wired["row"] = {**LEAKY_ROW, "base_price": None, "parts": [dict(LEAKY_PART)], "parts_complete": False}
+    assert client.get("/api/public/products/7K3M9QXA").json()["parts_complete"] is False
+
+
+def test_parts_complete_defaults_to_true(wired, client):
+    assert client.get("/api/public/products/7K3M9QXA").json()["parts_complete"] is True

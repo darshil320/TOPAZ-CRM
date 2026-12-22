@@ -79,7 +79,7 @@ def test_public_read_is_the_allowlist_and_nothing_else():
         row = await product_repo.get_public_by_code(session, created["qr_code"])
         assert row["name"] == "Royal Sofa" and row["dimensions"] == "84 x 36 x 32 in"
         assert not set(row) & FORBIDDEN
-        assert set(row) == {"code", "parts", *product_repo.PUBLIC_COLUMNS, *product_repo.PUBLIC_PRICE_COLUMNS}
+        assert set(row) == {"code", "parts", "parts_complete", *product_repo.PUBLIC_COLUMNS, *product_repo.PUBLIC_PRICE_COLUMNS}
     run(scenario)
 
 

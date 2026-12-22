@@ -65,3 +65,12 @@ test("a set offer saves against the parts total", () => {
   const p = customerPricing({ base_price: null, gst_rate: null, offer_price: 60000, parts: [top, base] });
   assert.deepEqual(p.saving, { amount: 9300, percent: 13 });
 });
+
+test("a set with a hidden (deactivated) part is 'on request' — its visible parts do not add up", () => {
+  const p = customerPricing({ base_price: null, gst_rate: null, offer_price: 60000, parts: [base], parts_complete: false });
+  assert.equal(p.regular, null);
+  assert.equal(p.base, null);
+  assert.equal(p.saving, null);
+  assert.equal(p.offer, 60000, "an offer the owner set for the whole set still shows");
+  assert.equal(p.parts[0].lineTotal, 28000, "each visible part still shows its own price");
+});

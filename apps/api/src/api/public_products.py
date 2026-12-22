@@ -75,6 +75,9 @@ class PublicProduct(BaseModel):
     gst_rate: float | None = None
     offer_price: float | None = None    # GST-INCLUSIVE; None = "ask a salesperson"
     parts: list[PublicPart] = []        # empty unless the product is a set
+    # False when a part of the set is hidden (deactivated) — the parts shown then do not
+    # add up to the set's price. Says nothing about WHICH part.
+    parts_complete: bool = True
 
 
 def _not_found() -> HTTPException:
@@ -100,6 +103,7 @@ def to_public(row: dict) -> PublicProduct:
     return PublicProduct(
         code=row["code"],
         parts=[to_public_part(p) for p in row.get("parts") or []],
+        parts_complete=row.get("parts_complete") is not False,
         **_pick(row, product_repo.PUBLIC_COLUMNS),
         **_pick(row, product_repo.PUBLIC_PRICE_COLUMNS),
     )

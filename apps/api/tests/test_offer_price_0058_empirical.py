@@ -84,6 +84,7 @@ def test_public_read_carries_prices_and_parts_in_one_row():
                 for p in row["parts"]] == [("top", "Marble Top", Decimal(35000), Decimal(18)),
                                            ("base", "Oak Base", Decimal(25000), Decimal(12))]
         assert row["parts"][0]["dimensions"] == "180 x 90"
+        assert row["parts_complete"] is True
         flat = repr(row)
         for secret in SECRETS:
             assert secret not in flat, secret
@@ -110,6 +111,8 @@ def test_public_read_hides_a_deactivated_part_and_an_inactive_product():
         code = await _qr(s, parent)
         row = await product_repo.get_public_by_code(s, code)
         assert [(p["name"], p["quantity"]) for p in row["parts"]] == [("Live", 2)]
+        # A hidden part means the visible parts do NOT add up to the set's price.
+        assert row["parts_complete"] is False
         await s.execute(text("update products set active=false where id=:i"), {"i": str(parent)})
         assert await product_repo.get_public_by_code(s, code) is None
     run(scenario)
