@@ -20,7 +20,8 @@ from ..config import get_settings
 from ..database import make_task_session
 from ..repositories.alert_repo import create_alert, get_owner_whatsapp
 from ..repositories.assignment_repo import get_primary_salesperson
-from ..repositories.customer_repo import CustomerInfo, get_customer_by_id, get_customer_by_wa_id, touch_last_inbound_at
+from ..repositories import inbox_repo, lead_repo
+from ..repositories.customer_repo import CustomerInfo, get_customer_by_id, get_customer_by_wa_id, set_wa_id, touch_last_inbound_at
 from ..repositories.message_repo import create_message
 from ..services.intent import INTENT_LABELS, detect_intents
 
@@ -183,6 +184,9 @@ def handle_inbound_reply(
     content: str,
     wamid: str,
     received_at: str,
+    has_text: bool = True,
+    profile_name: str | None = None,
+    ad_detail: str | None = None,
 ) -> dict:
     """Log an inbound WhatsApp message and queue an AI draft if appropriate.
 
@@ -190,18 +194,57 @@ def handle_inbound_reply(
     wamid: Meta message id — stored for deduplication.
     """
     try:
-        return asyncio.run(_handle_inbound(wa_id, content, wamid, received_at))
+        return asyncio.run(_handle_inbound(
+            wa_id, content, wamid, received_at,
+            has_text=has_text, profile_name=profile_name, ad_detail=ad_detail,
+        ))
     except Exception as exc:
         logger.exception("handle_inbound_reply failed for wa_id=%s wamid=%s", wa_id, wamid)
         raise self.retry(exc=exc)
 
 
-async def _handle_inbound(wa_id: str, content: str, wamid: str, received_at: str) -> dict:
+async def _log_unknown_sender(
+    session, *, wa_id: str, content: str, wamid: str, at: datetime,
+    profile_name: str | None, ad_detail: str | None,
+) -> dict:
+    """Somebody we do not know wrote in: keep it as a lead, never drop it (0061)."""
+    lead_id = await inbox_repo.open_lead_for(session, wa_id)
+    if lead_id is None and await inbox_repo.is_staff_number(session, wa_id):
+        # Staff answering an alert are not an enquiry.
+        logger.info("Inbound from a staff number — not logged as a lead (wamid=%s)", wamid)
+        return {"status": "ignored", "reason": "staff_number"}
+    created = lead_id is None
+    if lead_id is None:
+        lead = await lead_repo.create_lead(
+            session, created_by=None, name=profile_name, phone=f"+{wa_id.lstrip('+')}",
+            source="whatsapp", source_detail=ad_detail, comments=content[:500],
+        )
+        lead_id = lead["id"]
+    await inbox_repo.add_lead_message(
+        session, lead_id=lead_id, direction="inbound", content=content,
+        status="delivered", wamid=wamid, created_at=at, sender_wa_id=wa_id,
+    )
+    await inbox_repo.bump_thread(session, lead_id=lead_id, preview=content)
+    await session.commit()
+    logger.info("Inbound logged on lead %s (new=%s)", lead_id, created)
+    return {"status": "lead_created" if created else "lead_message", "lead_id": str(lead_id)}
+
+
+async def _handle_inbound(
+    wa_id: str, content: str, wamid: str, received_at: str, *,
+    has_text: bool = True, profile_name: str | None = None, ad_detail: str | None = None,
+) -> dict:
     async with make_task_session() as session:
+        await inbox_repo.lock_sender(session, wa_id)
+        if await inbox_repo.already_stored(session, wamid):
+            return {"status": "duplicate"}   # Meta redelivers; the first copy won
         customer = await get_customer_by_wa_id(session, wa_id)
         if not customer:
-            logger.warning("handle_inbound: no customer for wa_id=%s", wa_id)
-            return {"status": "ignored", "reason": "unknown_wa_id"}
+            return await _log_unknown_sender(
+                session, wa_id=wa_id, content=content, wamid=wamid,
+                at=datetime.fromisoformat(received_at),
+                profile_name=profile_name, ad_detail=ad_detail,
+            )
 
         at = datetime.fromisoformat(received_at).replace(tzinfo=timezone.utc)
 
@@ -215,9 +258,13 @@ async def _handle_inbound(wa_id: str, content: str, wamid: str, received_at: str
             wamid=wamid,
         )
         await touch_last_inbound_at(session, customer.id, at)
+        if not customer.wa_id:
+            # Matched on `phone`: record the number they wrote from, or nobody can reply.
+            await set_wa_id(session, customer.id, wa_id)
+        await inbox_repo.bump_thread(session, customer_id=customer.id, preview=content)
 
         # ── Intent-trigger detection (M5): flag high-value signals for the SP ──
-        intents = detect_intents(content)
+        intents = detect_intents(content) if has_text else []
         alert_recipient: str | None = None
         alert_labels: list[str] = []
         if intents:
@@ -255,7 +302,7 @@ async def _handle_inbound(wa_id: str, content: str, wamid: str, received_at: str
 
         # Queue AI draft if the customer is in AI-handler mode and follow-up is enabled.
         result_status = "logged"
-        if customer.ai_followup_enabled and customer.handler_mode == "ai":
+        if has_text and customer.ai_followup_enabled and customer.handler_mode == "ai":
             draft_followup.delay(str(customer.id), None)
             result_status = "logged_and_queued_draft"
 

@@ -33,6 +33,10 @@ STOCK_VIEW = PRICE_VIEW | {"workshop_manager", "delivery"}
 # NO_REMOVAL still applies on top.
 PRODUCT_MANAGE = VIEW_ALL | {"front_desk"}
 
+# May read and answer ANY enquiry's WhatsApp thread (0061). An assignee or the person who
+# captured the lead may too — see authz.assert_can_chat_with_lead.
+LEAD_CHAT_ANY = DISPATCH | {"telecaller"}
+
 # Preferred first when an alert has to fall back to "the owner": the business owner,
 # then a super_admin when no owner account exists.
 OWNER_FALLBACK_ORDER_SQL = (

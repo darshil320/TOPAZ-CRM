@@ -483,6 +483,8 @@ export type Database = {
           customer_id: string
           direction: string
           draft_status: string | null
+          error_code: number | null
+          error_detail: string | null
           id: string
           received_at: string | null
           sender_salesperson_id: string | null
@@ -503,6 +505,8 @@ export type Database = {
           customer_id: string
           direction: string
           draft_status?: string | null
+          error_code?: number | null
+          error_detail?: string | null
           id?: string
           received_at?: string | null
           sender_salesperson_id?: string | null
@@ -523,6 +527,8 @@ export type Database = {
           customer_id?: string
           direction?: string
           draft_status?: string | null
+          error_code?: number | null
+          error_detail?: string | null
           id?: string
           received_at?: string | null
           sender_salesperson_id?: string | null

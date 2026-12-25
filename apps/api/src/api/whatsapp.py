@@ -21,7 +21,7 @@ from pydantic import BaseModel, field_validator
 from ..config import get_settings
 from ..database import get_api_session
 from ..repositories.message_repo import update_status_by_wamid
-from ..services.wa_webhook import parse_inbound_texts, parse_status_updates
+from ..services.wa_webhook import parse_inbound_messages, parse_status_updates
 from ..tasks.ai import handle_inbound_reply
 from ..tasks.whatsapp import send_customer_message
 
@@ -100,16 +100,26 @@ async def receive_webhook(
 
 
 async def _dispatch_inbound(payload: dict) -> None:
-    """Queue inbound texts for processing and apply delivery-status updates."""
-    for msg in parse_inbound_texts(payload):
-        handle_inbound_reply.delay(msg.wa_id, msg.text, msg.wamid, msg.received_at)
+    """Queue inbound messages for processing and apply delivery-status updates."""
+    for msg in parse_inbound_messages(payload):
+        handle_inbound_reply.delay(
+            msg.wa_id, msg.text, msg.wamid, msg.received_at,
+            has_text=msg.has_text, profile_name=msg.profile_name, ad_detail=msg.ad_detail,
+        )
         logger.info("Queued inbound: wa_id=%s wamid=%s", msg.wa_id, msg.wamid)
 
     statuses = parse_status_updates(payload)
     if statuses:
         async with get_api_session() as session:
             for update in statuses:
-                applied = await update_status_by_wamid(session, update.wamid, update.status)
+                if update.status == "failed":
+                    # Logged even when no row matches: staff alerts have no messages row.
+                    logger.warning("WhatsApp delivery failed: wamid=%s code=%s reason=%s",
+                                   update.wamid, update.error_code, update.error_detail)
+                applied = await update_status_by_wamid(
+                    session, update.wamid, update.status,
+                    error_code=update.error_code, error_detail=update.error_detail,
+                )
                 if not applied:
                     logger.debug("Status %s for unknown/older wamid=%s", update.status, update.wamid)
             await session.commit()

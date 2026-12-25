@@ -196,6 +196,15 @@ def assert_can_edit_lead(caller: Caller, lead: dict, *, action: str = "edit this
     )
 
 
+def assert_can_chat_with_lead(caller: Caller, lead: dict) -> None:
+    """Whoever works enquiries, plus the lead's own assignee and creator (0061)."""
+    if (caller.role in roles.LEAD_CHAT_ANY or _is_lead_creator(caller, lead)
+            or str(lead.get("assigned_to")) == caller.salesperson_id):
+        return
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Only the person handling this lead can see its WhatsApp chat")
+
+
 def assert_can_delete_lead(caller: Caller, lead: dict, *, action: str = "delete this lead") -> None:
     """Creator or owner-level — never a telecaller or an admin, not even on their own.
 

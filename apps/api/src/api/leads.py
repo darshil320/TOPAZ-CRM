@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from ..config import get_settings
 from ..database import get_api_read_session, get_api_session
-from ..repositories import enrollment_repo, lead_recording_repo, lead_repo as repo
+from ..repositories import enrollment_repo, inbox_repo, lead_recording_repo, lead_repo as repo
 from ..services import lead_status, storage
 from . import authz
 from .deps import get_caller_uid, require_dashboard_key
@@ -278,6 +278,11 @@ async def convert_lead(lead_id: UUID, auth_uid: str = Depends(get_caller_uid)):
     async with get_api_session() as session:
         await authz.resolve_caller(session, auth_uid)
         lead = await repo.get_lead(session, lead_id)
+        if lead is not None:
+            # Hold back their incoming WhatsApp messages until this commits, then read again:
+            # one landing mid-convert would be stranded on a lead nobody opens (0061).
+            await inbox_repo.lock_sender(session, lead["phone"])
+            lead = await repo.get_lead(session, lead_id)
         if lead is None:
             raise HTTPException(status_code=404, detail="lead not found")
         if lead["status"] == "converted":
@@ -306,6 +311,7 @@ async def convert_lead(lead_id: UUID, auth_uid: str = Depends(get_caller_uid)):
                 whatsapp_marketing=False,
             )
 
+        await inbox_repo.move_thread_to_customer(session, lead_id, customer_id)
         updated = await repo.mark_converted(session, lead_id, customer_id=customer_id)
         await session.commit()
 

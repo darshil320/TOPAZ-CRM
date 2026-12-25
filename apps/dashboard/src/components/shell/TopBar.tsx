@@ -94,7 +94,7 @@ export default function TopBar({
       <div className="flex items-center gap-2.5 ml-auto">
         <StatusPill salespersonId={user.salespersonId} initialAvailable={user.available} />
 
-        <NotificationBell initialUnreadCount={unreadCount} />
+        <NotificationBell initialUnreadCount={unreadCount} chatAccess={role !== "front_desk"} />
 
         {/* Mobile User Profile Avatar & Menu Popover */}
         <div ref={mobileMenuRef} className="relative sm:hidden">

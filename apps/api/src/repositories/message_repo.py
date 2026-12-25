@@ -75,12 +75,16 @@ async def mark_message_sent(
 async def mark_message_failed(
     session: AsyncSession,
     message_id: UUID,
+    *,
+    error_code: int | None = None,
+    error_detail: str | None = None,
 ) -> None:
     await session.execute(
         text(
-            "UPDATE messages SET status = 'failed', updated_at = now() WHERE id = :mid"
+            "UPDATE messages SET status = 'failed', error_code = :code,"
+            " error_detail = :detail, updated_at = now() WHERE id = :mid"
         ),
-        {"mid": str(message_id)},
+        {"mid": str(message_id), "code": error_code, "detail": error_detail},
     )
 
 
@@ -88,8 +92,13 @@ async def update_status_by_wamid(
     session: AsyncSession,
     wamid: str,
     status: str,
+    *,
+    error_code: int | None = None,
+    error_detail: str | None = None,
 ) -> bool:
     """Apply a Meta delivery-status event; returns False if no matching row.
+
+    A wamid belongs to a customer's thread or a lead's (0061), never both.
 
     Never regresses a richer status (read stays read even if a late
     'delivered' event arrives out of order). 'failed' is terminal and always
@@ -97,12 +106,17 @@ async def update_status_by_wamid(
     """
     rank = "CASE status WHEN 'read' THEN 4 WHEN 'delivered' THEN 3 WHEN 'sent' THEN 2 ELSE 1 END"
     new_rank = "CASE :status WHEN 'read' THEN 4 WHEN 'delivered' THEN 3 WHEN 'sent' THEN 2 ELSE 1 END"
-    result = await session.execute(
-        text(
-            "UPDATE messages SET status = :status, updated_at = now()"
-            " WHERE wamid = :wamid AND status != 'failed'"
-            f"   AND (:status = 'failed' OR ({new_rank}) > ({rank}))"
-        ),
-        {"status": status, "wamid": wamid},
-    )
-    return result.rowcount > 0
+    params = {"status": status, "wamid": wamid, "code": error_code, "detail": error_detail}
+    for table, touch in (("messages", ", updated_at = now()"), ("lead_messages", "")):
+        result = await session.execute(
+            text(
+                f"UPDATE {table} SET status = :status, error_code = :code,"
+                f" error_detail = :detail{touch}"
+                " WHERE wamid = :wamid AND status != 'failed'"
+                f"   AND (:status = 'failed' OR ({new_rank}) > ({rank}))"
+            ),
+            params,
+        )
+        if result.rowcount > 0:
+            return True
+    return False

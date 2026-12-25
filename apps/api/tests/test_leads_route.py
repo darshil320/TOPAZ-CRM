@@ -27,7 +27,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.api import authz, leads
-from src.repositories import enrollment_repo, lead_repo
+from src.repositories import enrollment_repo, inbox_repo, lead_repo
 
 CREATOR = str(uuid4())
 OTHER = str(uuid4())
@@ -111,6 +111,15 @@ def wired(monkeypatch):
     monkeypatch.setattr(lead_repo, "find_customer_by_phone", _find_customer_by_phone)
     monkeypatch.setattr(lead_repo, "mark_converted", _mark_converted)
     monkeypatch.setattr(enrollment_repo, "enroll_customer", _enroll_customer)
+
+    async def _move_thread(session, lead_id, customer_id):   # proven in test_inbox_empirical
+        return None
+
+    async def _lock_sender(session, wa_id):
+        return None
+
+    monkeypatch.setattr(inbox_repo, "move_thread_to_customer", _move_thread)
+    monkeypatch.setattr(inbox_repo, "lock_sender", _lock_sender)
 
     return state
 

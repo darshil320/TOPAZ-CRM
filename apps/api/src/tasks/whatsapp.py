@@ -17,7 +17,9 @@ import httpx
 from .celery_app import celery_app
 from ..config import get_settings
 from ..database import make_task_session
+from ..repositories import inbox_repo
 from ..repositories.message_repo import mark_message_failed, mark_message_sent
+from ..services.wa_webhook import parse_error
 
 logger = logging.getLogger(__name__)
 
@@ -212,13 +214,27 @@ def send_wa_template(
     )
 
 
-def _record_send_result(message_id: str, wamid: str | None, *, failed: bool = False) -> None:
+def _meta_error(resp: httpx.Response) -> tuple[int | None, str | None]:
+    """Meta's reason for refusing a send, from the HTTP error body (0061)."""
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    code, detail = parse_error(body.get("error") if isinstance(body, dict) else None)
+    return code, detail or f"WhatsApp refused the message (HTTP {resp.status_code})"
+
+
+def _record_send_result(
+    message_id: str, wamid: str | None, *, failed: bool = False,
+    error: tuple[int | None, str | None] = (None, None),
+) -> None:
     """Persist the send outcome on the messages row (best-effort)."""
 
     async def _update() -> None:
         async with make_task_session() as session:
             if failed:
-                await mark_message_failed(session, UUID(message_id))
+                await mark_message_failed(
+                    session, UUID(message_id), error_code=error[0], error_detail=error[1])
             elif wamid:
                 await mark_message_sent(session, UUID(message_id), wamid)
             await session.commit()
@@ -413,7 +429,7 @@ def send_customer_message(
             exc.response.status_code,
             message_id,
         )
-        _record_send_result(message_id, None, failed=True)
+        _record_send_result(message_id, None, failed=True, error=_meta_error(exc.response))
         return None
     except Exception as exc:
         # AMBIGUOUS SEND: the request may have reached Meta before the error —
@@ -423,3 +439,47 @@ def send_customer_message(
             message_id,
         )
         raise self.retry(exc=exc)
+
+
+async def _lead_reply_unsent(message_id: str) -> bool:
+    async with make_task_session() as session:
+        return await inbox_repo.is_unsent(session, UUID(message_id))
+
+
+def _record_lead_result(message_id: str, **result) -> None:
+    async def _update() -> None:
+        async with make_task_session() as session:
+            await inbox_repo.set_lead_message_result(session, UUID(message_id), **result)
+            await session.commit()
+
+    asyncio.run(_update())
+
+
+@celery_app.task(
+    bind=True, name="src.tasks.whatsapp.send_lead_message",
+    max_retries=3, default_retry_delay=10, acks_late=True,
+)
+def send_lead_message(self, wa_id: str, content: str, message_id: str) -> str | None:
+    """Send a staff reply to somebody who is still a lead (0061), to the number they wrote from."""
+    if not asyncio.run(_lead_reply_unsent(message_id)):
+        logger.info("Lead reply %s already handled — not sending again", message_id)
+        return None
+    try:
+        wamid = send_wa_text(wa_id, content)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in _RETRYABLE_STATUS_CODES and self.request.retries < self.max_retries:
+            raise self.retry(exc=exc)
+        code, detail = _meta_error(exc.response)
+        _record_lead_result(message_id, status="failed", error_code=code, error_detail=detail)
+        return None
+    except httpx.HTTPError as exc:
+        # The request may have reached Meta: say so rather than risk sending it twice.
+        logger.warning("Lead reply %s errored mid-flight: %s", message_id, exc)
+        _record_lead_result(message_id, status="failed",
+                            error_detail="Connection dropped while sending — it may not have arrived")
+        return None
+    if wamid:
+        _record_lead_result(message_id, status="sent", wamid=wamid)
+    else:
+        _record_lead_result(message_id, status="failed", error_detail="WhatsApp is not configured")
+    return wamid

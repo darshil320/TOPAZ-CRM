@@ -107,6 +107,13 @@ See [`docs/MONOREPO.md`](docs/MONOREPO.md) for the prototype→production reuse 
   GST breakdown and a "View offer" pop-up (`products.offer_price`, GST-inclusive, optional; a set may
   have one). They still never see HSN, SKU, stock, location or photos (API allowlist + tests).
   `0054` is still pending; when promoted it must be numbered **`0060`** (it also grants `set_template`).
+- WhatsApp inbox (0061): `customers.wa_id` is normalised by a DB trigger (`normalize_wa_id`,
+  Indian mobiles as `91XXXXXXXXXX`) — never compare it raw. Unknown senders become leads with a
+  `lead_messages` thread, moved to `messages` on convert; every reply shows in the bell
+  (`wa_threads`, cleared per person). Failed sends keep Meta's `error_code`/`error_detail`.
+  Media arrives as a label only (`[Photo]`) — no download yet. The business number is
+  `WA_PHONE_NUMBER_ID`; moving to 9687831000 with the phone app kept (coexistence) needs a Meta
+  Solution Partner/Tech Provider, plus handling of `smb_message_echoes` (replies typed in the app).
 - Consent withdrawal has no UI/API path yet; the DB cascade trigger
   (`cascade_on_consent_withdrawal`) purges `face_embeddings` but the Storage face-crop
   files are not purged by any app code — finish this before go-live (DPDPA risk).

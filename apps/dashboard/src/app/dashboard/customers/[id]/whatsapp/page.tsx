@@ -32,9 +32,10 @@ export default async function WhatsAppPage({ params }: Props) {
     supabase.from("customers").select("*").eq("id", id).single(),
     supabase
       .from("messages")
-      .select("id, content, direction, sender_type, draft_status, created_at")
+      .select("id, content, direction, sender_type, draft_status, created_at, status, error_code, error_detail")
       .eq("customer_id", id)
-      .order("created_at", { ascending: true })
+      // Newest 100, flipped below: ascending + limit kept the OLDEST and hid new replies.
+      .order("created_at", { ascending: false })
       .limit(100),
   ]);
 
@@ -44,13 +45,16 @@ export default async function WhatsAppPage({ params }: Props) {
     <WhatsAppFullView
       customerId={id}
       customer={customer}
-      initialMessages={(messages ?? []) as {
+      initialMessages={(messages ?? []).slice().reverse() as {
         id: string;
         content: string;
         direction: "outbound" | "inbound";
         sender_type: string;
         draft_status: string | null;
         created_at: string;
+        status: string | null;
+        error_code: number | null;
+        error_detail: string | null;
       }[]}
     />
   );

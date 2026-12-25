@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getCurrentSalesperson, isOwnerRole } from "@/lib/auth";
-import { canRemove, canViewAll } from "@/lib/roles";
+import { canRemove, canViewAll, isDispatcher } from "@/lib/roles";
 import { listSalespersonOptions } from "@/lib/salespersonOptions";
 import { Card } from "@/components/ui/Card";
 import SectionHeader from "@/components/ui/SectionHeader";
@@ -12,6 +12,7 @@ import { sourceLabel, statusLabel, statusTone } from "../status";
 import LeadEditForm from "./LeadEditForm";
 import LeadStatusActions from "./LeadStatusActions";
 import LeadAudioRecordings from "./LeadAudioRecordings";
+import LeadWhatsApp from "./LeadWhatsApp";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -110,6 +111,10 @@ export default async function LeadPage({ params }: Props) {
   // Admin edits any lead and deletes nothing (0052).
   const canEdit = canViewAll(salesperson.role) || isTelecaller || isCreator;
   const canDelete = !isTelecaller && canRemove(salesperson.role) && (isOwner || isCreator);
+  // Mirrors authz.assert_can_chat_with_lead (0061). A converted lead's chat lives on the customer.
+  const canChat =
+    lead.status !== "converted" &&
+    (isDispatcher(salesperson.role) || isTelecaller || isCreator || lead.assigned_to === salesperson.id);
   const customerId = lead.converted_customer_id ?? lead.linked_customer_id;
 
   return (
@@ -194,6 +199,13 @@ export default async function LeadPage({ params }: Props) {
           )}
         </Card>
       </section>
+
+      {canChat && (
+        <section className="space-y-3">
+          <SectionHeader label="WhatsApp" />
+          <LeadWhatsApp leadId={lead.id} />
+        </section>
+      )}
 
       <section className="space-y-3">
         <SectionHeader label="Call recordings" />

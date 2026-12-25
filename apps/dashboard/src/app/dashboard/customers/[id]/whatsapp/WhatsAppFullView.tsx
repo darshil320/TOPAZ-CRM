@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useTransition, useMemo, useDeferredValue }
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { sendReply, approveDraft, rejectDraft } from "../actions";
+import { failureReason } from "@/lib/waFailure";
 
 type Message = {
   id: string;
@@ -12,6 +13,9 @@ type Message = {
   sender_type: string;
   draft_status: string | null;
   created_at: string;
+  status?: string | null;
+  error_code?: number | null;
+  error_detail?: string | null;
 };
 
 type CustomerInfo = {
@@ -534,7 +538,13 @@ export default function WhatsAppFullView({
                         </div>
                       )}
 
-                      {msg.draft_status === "approved" && (
+                      {isOut && msg.status === "failed" && (
+                        <span className="text-caption text-neg">
+                          Not delivered: {failureReason(msg.error_code, msg.error_detail)}
+                        </span>
+                      )}
+
+                      {msg.draft_status === "approved" && msg.status !== "failed" && (
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full">
                           AI Approved &amp; Sent
                         </span>

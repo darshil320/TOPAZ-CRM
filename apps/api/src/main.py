@@ -42,6 +42,7 @@ from .api.quotations import router as quotations_router
 from .api.recognition import router as recognition_router
 from .api.documents import router as documents_router
 from .api.frontdesk import router as frontdesk_router
+from .api.inbox import router as inbox_router
 from .api.leads import router as leads_router
 from .api.lead_followup_notifications import router as lead_followup_notifications_router
 from .api.lead_recordings import router as lead_recordings_router
@@ -149,6 +150,7 @@ def create_app() -> FastAPI:
     # failed UUID parsing rather than reaching this router at all).
     app.include_router(lead_followup_notifications_router, prefix="/api")
     app.include_router(leads_router, prefix="/api")
+    app.include_router(inbox_router, prefix="/api")
     app.include_router(lead_recordings_router, prefix="/api")
     # Public, token-gated (no dashboard key) — customer approval flow.
     app.include_router(public_router, prefix="/api")
